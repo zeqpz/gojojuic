@@ -73,11 +73,11 @@ const RULES = (() => {
 <section>
   <h4>${T("Bonus Buy")}</h4>
   <table class="modes">
-    <thead><tr><th>${T("Mode")}</th><th>${T("Cost")}</th><th>${T("What you get")}</th></tr></thead>
+    <thead><tr><th>${T("Mode")}</th><th>${T("Price")}</th><th>${T("What you get")}</th></tr></thead>
     <tbody>
       <tr><td><b>Fruit Frenzy</b></td><td>${cost}x ${T("the bet")} <em>${fmt(Math.round(cost * bet))}</em></td><td>${T("starts Fruit Frenzy straight away, at x1.")}</td></tr>
       <tr><td><b>Xtreme Frenzy</b></td><td>${xcost}x ${T("the bet")} <em>${fmt(Math.round(xcost * bet))}</em></td><td>${T("a frenzy where multiplier peaches fall in almost every wave, often two at once, and are always x3, x5 or x10; the bomb chance starts at 1.8% and rises by 0.15% a wave.")}</td></tr>
-      <tr><td><b>${T("Bonus Boost")}</b></td><td>${boost}x ${T("the bet per spin while it is on")} <em>${fmt(Math.round(boost * bet))}</em></td><td>${T("every spin is 1.6x as likely to land Fruit Frenzy. Switch it on and off in the Bonus Buy menu; the bar shows the boosted cost.")}</td></tr>
+      <tr><td><b>${T("Bonus Boost")}</b></td><td>${boost}x ${T("the bet per spin while it is on")} <em>${fmt(Math.round(boost * bet))}</em></td><td>${T("every spin is 1.6x as likely to land Fruit Frenzy. Switch it on and off in the Bonus Buy menu; the bar shows the boosted price.")}</td></tr>
     </tbody>
   </table>
 </section>

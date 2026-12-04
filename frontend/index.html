@@ -340,31 +340,32 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
 
 <div id="app">
 <div class="bottom">
-  <!-- The HUD (v3, 2026-11-03), as the owner's reference: one silhouette - the bar with its
-       pointed left end and the spin hexagon over its right end - with menu and sound stacked on
-       the left and Rapid and Auto stacked on the right. The shapes are vector, drawn by
-       buildHud(); the Bonus button sits apart in the corner. -->
+  <!-- The HUD (v4, 2026-12-04, Shark Drift's bottom HUD restyled for the dojo): the bar with its pointed left
+       end, the spin hexagon standing proud of its right end, menu and sound stacked on the left and Rapid and Auto
+       stacked on the right - each its own shape of shaded see-through glass (.hudglass, .spinglass and the tabs'
+       .tabglass, drawn and placed by buildHud() in hud.js); the Bonus button sits apart in the corner. -->
   <div class="hud">
     <button class="buy bonusbtn" id="bonusBtn"><i class="bglow" aria-hidden="true"></i><canvas class="bfx" aria-hidden="true"></canvas><span class="bword"><span class="fnt gold shine"><span class="fo">Bonus</span><span class="ff" aria-hidden="true">Bonus</span><span class="fs" aria-hidden="true">Bonus</span></span></span></button>
-    <div class="hudframe" style="--hud-fw: 1030.39; --hud-fh: 136;">
-      <svg class="hudshape" aria-hidden="true" focusable="false" viewBox="0 0 1030.39 136"><path d="M85.81 76A16 16 0 0 1 85.81 60L107.18 23A10 10 0 0 1 115.84 18L824.31 18A10 10 0 0 0 832.95 13.02L834.73 9.97A12 12 0 0 1 845.1 4L905.27 4A12 12 0 0 1 915.66 9.99L945.15 60.99A14 14 0 0 1 945.15 75.01L915.66 126.01A12 12 0 0 1 905.27 132L845.1 132A12 12 0 0 1 834.73 126.03L832.95 122.98A10 10 0 0 0 824.31 118L115.84 118A10 10 0 0 1 107.18 113Z"></path></svg>
-      <button class="hudbtn menu" id="menuBtn" aria-label="Game information" style="left: 0.3882%; top: 2.9412%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="4 4 107.22 61"><path d="M36.33 9A10 10 0 0 1 44.99 4L93.9 4A10 10 0 0 1 102.56 19L78.89 60A10 10 0 0 1 70.23 65L21.32 65A10 10 0 0 1 12.66 50Z"></path></svg>Info</button>
-      <button class="hudbtn audio" id="audioBtn" aria-label="Sound and music volume" aria-expanded="false" style="left: 0.3882%; top: 52.2059%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="4 71 107.22 61"><path d="M12.66 86A10 10 0 0 1 21.32 71L70.23 71A10 10 0 0 1 78.89 76L102.56 117A10 10 0 0 1 93.9 132L44.99 132A10 10 0 0 1 36.33 127Z"></path></svg>Audio</button>
-      <div class="hudbar" style="left: 10.8758%; top: 13.2353%; width: 65.5219%; height: 73.5294%;">
-        <div class="hudstat stat"><span class="lbl" id="balanceLbl">Balance<span class="cur">USD</span></span><span class="val long" id="balance">$1,000,000.00</span></div>
-        <div class="hudstat stat win zero" id="winStat"><span class="lbl">Win</span><span class="val" id="roundWin">$0.00</span></div>
+    <div class="hudframe">
+      <svg class="hudglass" aria-hidden="true" focusable="false"></svg>
+      <svg class="spinglass" aria-hidden="true" focusable="false"></svg>
+      <button class="hudbtn menu" id="menuBtn" aria-label="Game information">Info</button>
+      <button class="hudbtn audio" id="audioBtn" aria-label="Sound and music volume" aria-expanded="false">Audio</button>
+      <div class="hudbar">
+        <div class="hudstat stat"><span class="lbl" id="balanceLbl">Balance<span class="cur">USD</span></span><span class="val long" id="balance">0.00</span></div>
+        <div class="hudstat stat win zero" id="winStat"><span class="lbl">Win</span><span class="val" id="roundWin">0.00</span></div>
         <div class="chip stat juris" id="jurisBox" hidden=""><span class="val" id="jurisVal"></span></div>
         <div class="hudbet">
-          <div class="hudstat stat bet"><span class="lbl">Bet</span><span class="val" id="betVal">$1.00</span></div>
+          <div class="hudstat stat bet"><span class="lbl">Bet</span><span class="val" id="betVal">1.00</span></div>
           <div class="betstep">
             <button id="betUp" aria-label="Raise bet">+</button>
             <button id="betDown" aria-label="Lower bet">−</button>
           </div>
         </div>
       </div>
-      <span class="spinwrap" style="left: 77.7564%; top: 2.9412%; width: 14.3635%; height: 94.1176%;"><button class="spin spinbtn" id="spinBtn">Spin</button></span>
-      <button class="sidebtn rapid" id="rapidBtn" type="button" aria-pressed="false" aria-label="Rapid spins" title="Rapid spins" style="left: 89.2062%; top: 2.9412%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="919.17 4 107.22 61"><path d="M927.83 19A10 10 0 0 1 936.49 4L985.4 4A10 10 0 0 1 994.06 9L1017.73 50A10 10 0 0 1 1009.07 65L960.17 65A10 10 0 0 1 951.51 60Z"></path></svg>Rapid</button>
-      <button class="sidebtn auto" id="autoBtn" aria-label="Auto play" title="Auto play" style="left: 89.2062%; top: 52.2059%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="919.17 71 107.22 61"><path d="M951.51 76A10 10 0 0 1 960.17 71L1009.07 71A10 10 0 0 1 1017.73 86L994.06 127A10 10 0 0 1 985.4 132L936.49 132A10 10 0 0 1 927.83 117Z"></path></svg><span id="autoN" hidden=""></span></button>
+      <span class="spinwrap"><button class="spin spinbtn" id="spinBtn">Spin</button></span>
+      <button class="sidebtn rapid" id="rapidBtn" type="button" aria-pressed="false" aria-label="Rapid spins" title="Rapid spins">Rapid</button>
+      <button class="sidebtn auto" id="autoBtn" aria-label="Auto play" title="Auto play"><span id="autoN" hidden=""></span></button>
     </div>
   </div>
 

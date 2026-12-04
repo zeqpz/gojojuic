@@ -93,7 +93,8 @@ async function loadArt(progress) {
   META = await (await fetch(PHONE ? "assets/fruit/s/meta.json" : "assets/fruit/meta.json")).json();
   FX.warm();                                 // the glows, flares and rays the FX kit stamps, built while it loads
   const stains = FX.loadStains();            // the wall stains' layers (tools/stain_layers.py)
-  for (let i = 1; i <= 4; i++) { const im = new Image(); im.src = `assets/fx/splat${i}.webp`; SPLATS.push(im); }
+  // (the lens splats' gloss is read back from the pixels once per splat - at load, never mid-wave)
+  for (let i = 1; i <= 4; i++) { const im = new Image(); im.onload = () => glintsOf(im); im.src = `assets/fx/splat${i}.webp`; SPLATS.push(im); }
   for (let i = 1; i <= 4; i++) { const im = new Image(); im.src = `assets/fx/drip${i}.webp`; DRIPS.push(im); }
   try {
     FXMETA = await (await fetch("assets/fx/fx.json")).json();
@@ -174,7 +175,7 @@ function fnHTML(text, cls = "gold", attrs = "") {
 
 /* ---------------------------------------------------------------- world */
 const world = { fruit: [], pieces: [], drops: [], blades: [], pops: [], rings: [], blocks: [], mists: [], cuts: [], runs: [], lens: [], drips: [], bursts: [], booms: [],
-                shocks: [], chains: [] };
+                shocks: [], chains: [], sweeps: [] };
 let timeScale = 1, simClock = 0, shake = 0;
 // Hit-stop (cinematic pass, 2026-12-03): a heavy cut or the blast freezes the world for a few frames (the blade, the
 // flashes and the camera keep moving), the beat that makes a hit land. Never in skip, never with reduced motion.
@@ -207,10 +208,14 @@ function tweenTime(to, ms) {
 // view. `cine` (0..1) fades in a vignette while a close-up is on. (Owner, 2026-11-18: line close-ups.)
 // `punch` (cinematic pass): a quick extra zoom on a hit that springs back by itself; `fast`: the next release eases
 // out quickly (the blast throws the camera back out); `ze`: the zoom actually shown (z with the punch on top).
-const cam = { x: 0, y: 0, z: 1, track: null, cine: 0, css: "", maxZ: 1.6, punch: 0, fast: false, ze: 1 };
-const camPunch = k => { if (!state.skip && !REDUCED) cam.punch = Math.min(.14, cam.punch + k); };
+// Calmer camera (owner, 2026-12-04: "make camera movement less annoying"): a gentle push-in (1.3x at most, was 1.6), one
+// framing per wave instead of a pan from line to line, slower easing, half the punch, and a smooth shake (two sine
+// waves per axis) in place of the random jitter. The bomb and the stars keep their own (bigger) close-ups.
+const CAM_Z = 1.3;
+const cam = { x: 0, y: 0, z: 1, track: null, cine: 0, css: "", maxZ: CAM_Z, punch: 0, fast: false, ze: 1 };
+const camPunch = k => { if (!state.skip && !REDUCED) cam.punch = Math.min(.07, cam.punch + k * .6); };
 function camFocus(list) {
-  if (list && list.some(Boolean)) SFX.camWhoosh();
+  if (list && list.some(Boolean) && !cam.track) SFX.camWhoosh();   // (the whoosh only when the camera starts to move)
   cam.track = list ? list.filter(Boolean).map(f => ({ f, x: f.x, y: f.y })) : null;
   if (cam.track && !cam.track.length) cam.track = null;
 }
@@ -222,11 +227,14 @@ function camUpdate(rdt) {
       if (!t.f.gone && t.f.mode !== "wait") { t.x = t.f.x; t.y = t.f.y; }
       x0 = Math.min(x0, t.x); x1 = Math.max(x1, t.x); y0 = Math.min(y0, t.y); y1 = Math.max(y1, t.y);
     }
-    tz = Math.max(1, Math.min(cam.maxZ, W / (x1 - x0 + S * 2.6), H / (y1 - y0 + S * 2.4)));
+    tz = Math.max(1, Math.min(cam.maxZ, W / (x1 - x0 + S * 3.2), H / (y1 - y0 + S * 3)));
     tx = (x0 + x1) / 2; ty = (y0 + y1) / 2;
+    // a push-in leans towards what it frames instead of centring on it, so the board never swings across the screen
+    const lean = cam.maxZ > CAM_Z ? 1 : .55;
+    tx = W / 2 + (tx - W / 2) * lean; ty = H / 2 + (ty - H / 2) * lean;
   }
-  // gentle easing in and out (owner, 2026-11-18: a little slower and smoother); a fast release after the blast
-  const ez = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 9 : 3.2)), ep = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 10 : 4.4));
+  // gentle easing in and out (owner, 2026-11-18 and 2026-12-04: slower and smoother); a fast release after the blast
+  const ez = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 9 : 2.4)), ep = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 10 : 2.8));
   cam.z += (tz - cam.z) * ez;
   // keep the view inside the room: never show past the edges of the wall
   const hw = W / (2 * cam.z), hh = H / (2 * cam.z);
@@ -379,12 +387,25 @@ function step(dt, rdt) {
   world.blocks = world.blocks.filter(b => b.state !== "gone");
   collide();
   world.fruit = world.fruit.filter(f => !f.gone && (f.mode === "held" || f.mode === "wait" || (f.y < H + S * 2 && f.y > -H * 3 && f.x > -S * 3 && f.x < W + S * 3)));
+  const born = [];
   for (const p of world.pieces) {
+    if (p.hold > 0) {                       // an iai cut: the halves hang together (real time), then let go
+      p.hold -= rdt * speed();
+      if (p.hold > 0) continue;
+      p.hold = 0; p.vx = p.gvx; p.vy = p.gvy;
+      if (p.onGo) { const go = p.onGo; p.onGo = null; go(); }
+    }
     p.age = (p.age || 0) + dt;
     if (p.age < OPEN_T) p.vr = p.vr0 * (p.age / OPEN_T) ** 2;   // it opens out of the cut before it starts to roll
     integrate(p, dt);
+    if (p.split && p.age >= p.split.at) splitPiece(p, born);   // a second stroke: quarters, wedges, strips
+    if (!p.sub && !p.glint && p.age >= OPEN_T * .85) {         // the fresh flesh catches the light as it turns to face us
+      p.glint = true;
+      if (!PHONE && !REDUCED && Math.random() < .6) world.cuts.push({ star: true, x: p.x - p.size * .12, y: p.y - p.size * .14, ang: .8, len: p.size * .3, col: "#fff6dc", age: 0, dur: .3 });
+    }
   }
-  world.pieces = world.pieces.filter(p => p.y < H + S * 2);
+  if (born.length) world.pieces.push(...born);
+  world.pieces = world.pieces.filter(p => !p.dead && p.y < H + S * 2);
   for (const d of world.drops) {
     d.vy += G * .85 * dt; d.vx *= 1 - 1.2 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.life -= dt;
     if (d.life <= 0 && d.juice && !d.spray && !d.landed) { d.landed = true; if (Math.random() < .5 && d.y < H) FX.dropStain(d); }
@@ -423,8 +444,13 @@ function step(dt, rdt) {
   }
   world.runs = world.runs.filter(r => !r.done);
   for (const L of world.lens) {
+    if (L.age < 0) {                         // still flying at the camera (in the scene's slow motion, a third at least)
+      L.t += rdt * Math.max(.34, timeScale) * speed();
+      if (L.t >= L.fly) { L.age = 0; SFX.lensHit(); }
+      continue;
+    }
     L.age += rdt;
-    L.y += L.vy * rdt; L.vy = Math.min(60, L.vy + 22 * rdt);        // it clings, then slides down the glass
+    L.y += L.vy * rdt; L.vy = Math.min(16, L.vy + 9 * rdt);         // it clings, and sags a little
     for (const t of L.trails) t.len = Math.min(t.max, t.len + t.v * rdt);
   }
   world.lens = world.lens.filter(L => L.age < L.dur);
@@ -443,10 +469,12 @@ function step(dt, rdt) {
   world.shocks = world.shocks.filter(s => s.age < s.dur);
   for (const c of world.chains) c.age += rdt * speed();
   world.chains = world.chains.filter(c => c.age < c.dur);
+  for (const s of world.sweeps) s.t += rdt * speed();
+  world.sweeps = world.sweeps.filter(s => s.t < s.dur);
   grade.danger += (grade.dangerTo - grade.danger) * (1 - Math.exp(-rdt * 5));
   grade.kick = Math.max(0, grade.kick - rdt * 3.2);
   grade.warm = Math.max(0, grade.warm - rdt * .55);
-  shake = Math.max(0, shake - rdt * 2.6);
+  shake = Math.max(0, shake - rdt * 3.2);
   FX.update(dt, rdt);
   // juice stains on the wall fade slowly
   stainFade += rdt;
@@ -465,7 +493,7 @@ function collide() {
   for (const f of world.fruit) if (!f.gone && f.mode !== "held" && f.mode !== "wait" && !(f.delay > 0) && f.y > -S * 1.5 && f.y < H + S) list.push([f, f.size * .4, f.size * f.size]);
   // the hanging bomb is a body too, one nothing can move: the fruit falling onto it roll off round it
   for (const f of world.fruit) if (f.id === "BOMB" && f.mode === "held" && !f.gone) list.push([f, f.size * .42 * (f.drawScale || 1), 1e9]);
-  for (const p of world.pieces) if (p.y > -S && p.y < H + S && p.age > OPEN_T) list.push([p, p.size * .3, p.size * p.size * .4]);
+  for (const p of world.pieces) if (p.y > -S && p.y < H + S && p.age > OPEN_T) list.push([p, p.size * (p.sub ? .17 : .3), p.size * p.size * (p.sub ? .12 : .4)]);
   for (let i = 0; i < list.length; i++) {
     const [a, ra, ma] = list[i];
     for (let j = i + 1; j < list.length; j++) {
@@ -514,7 +542,10 @@ function draw(rdt = 0) {
   const nowS = performance.now() / 1000;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.clearRect(0, 0, W, H);
-  if (shake > 0) g.translate((Math.random() - .5) * 26 * shake, (Math.random() - .5) * 26 * shake);
+  if (shake > 0) {                          // a smooth rumble, not a jitter: two sine waves per axis (owner, 2026-12-04)
+    const A = 12 * shake;
+    g.translate(A * (.65 * Math.sin(nowS * 43) + .35 * Math.sin(nowS * 71 + 1.7)), A * (.65 * Math.sin(nowS * 49 + .6) + .35 * Math.sin(nowS * 61 + 2.9)));
+  }
   camApply(g);
   FX.drawRoom(g);                           // warm bokeh and dust in the light, behind everything
   for (const r of world.rings) {
@@ -526,10 +557,31 @@ function draw(rdt = 0) {
   FX.drawWet(g);                             // wet stains catching the light, drying; running drips' beads
   FX.drawMists(g, world.mists);              // a soft puff of juice where a fruit was cut
   g.globalAlpha = 1;
+  let seams = 0;
   for (const p of world.pieces) {      // the halves: opening out of the cut, then rocking as they roll away
-    shadowAt(p.x + S * .08, p.y + S * .13, p.size * .4);
-    if (p.age < OPEN_T) drawFruit(g, p.id, p.side, p.age / OPEN_T, p.x, p.y, p.size, p.rot);
-    else drawFruit(g, p.id, "wob", p.spin, p.x, p.y, p.size, p.rot, 1, p.side === "openL");
+    if (p.sub) { shadowAt(p.x + S * .06, p.y + S * .1, p.size * .24); drawSub(p); continue; }
+    let px = p.x, py = p.y;
+    if (p.hold > 0) {                  // an iai cut, hanging together: in its last moments the halves start to slide
+      const u = 1 - p.hold / p.hold0, sl = u * u * u * p.size * .08 * p.sgn;
+      px += p.cdx * sl; py += p.cdy * sl;
+      if (p.seam) seams++;
+      else { drawFruit(g, p.id, p.side, 0, px, py, p.size, p.rot); continue; }   // (one shadow for the pair)
+    }
+    shadowAt(px + S * .08, py + S * .13, p.size * .4);
+    if (p.age < OPEN_T) drawFruit(g, p.id, p.side, p.age / OPEN_T, px, py, p.size, p.rot);
+    else drawFruit(g, p.id, "wob", p.spin, px, py, p.size, p.rot, 1, p.side === "openL");
+  }
+  if (seams) {                         // the iai seam: white-hot along the cut, flickering, brighter as it gives
+    g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+    for (const p of world.pieces) {
+      if (!(p.hold > 0 && p.seam)) continue;
+      const u = 1 - p.hold / p.hold0, R = p.size * .52, fl = (.75 + .25 * Math.sin(nowS * 53)) * (.6 + .4 * u);
+      for (const [col, w, a] of [[p.col, p.size * .12, .3], [p.col, p.size * .05, .65], ["#ffffff", p.size * .018, 1]]) {
+        g.strokeStyle = col; g.lineWidth = w; g.globalAlpha = a * fl;
+        g.beginPath(); g.moveTo(p.x - p.cdx * R, p.y - p.cdy * R); g.lineTo(p.x + p.cdx * R, p.y + p.cdy * R); g.stroke();
+      }
+    }
+    g.restore();
   }
   for (const d of world.drips) {      // a drip unrolling down the wall: shown down to its creeping head
     const k = 1 - Math.pow(1 - Math.min(1, d.t / d.dur), 2.6), sh = d.h * k;
@@ -570,6 +622,7 @@ function draw(rdt = 0) {
     FX.auraFront(g, f);                      // its twinkles, crackling arcs, spitting fuse
     if (f.id.startsWith("PW")) badge(g, f.x, f.y + f.size * .05, "x" + f.id.slice(2), f.size * .42 * ds);
   }
+  for (const sw of world.sweeps) drawSweep(sw);   // the sheen across a formation as it lands
   drawChains();                              // the line lock's light joining a paying line, before the blade
   for (const b of world.bursts) drawSheet(b, b.img, FXMETA[b.key], false);
   // juice in flight: glossy lit drops stretched along their flight (the bomb's embers as streaks)
@@ -580,9 +633,11 @@ function draw(rdt = 0) {
   g.save(); g.globalCompositeOperation = "lighter";
   for (const c of world.cuts) {
     const k = c.age / c.dur, a = 1 - k, len = c.len * (.6 + .6 * k);
-    g.globalAlpha = a;
-    g.strokeStyle = "#fff"; g.lineWidth = 5 * (1 - k) + 1;
-    g.beginPath(); g.moveTo(c.x - Math.cos(c.ang) * len, c.y - Math.sin(c.ang) * len); g.lineTo(c.x + Math.cos(c.ang) * len, c.y + Math.sin(c.ang) * len); g.stroke();
+    g.globalAlpha = c.star ? Math.sin(Math.PI * k) : a;
+    if (!c.star) {                           // (a glint on its own: just the star)
+      g.strokeStyle = "#fff"; g.lineWidth = 5 * (1 - k) + 1;
+      g.beginPath(); g.moveTo(c.x - Math.cos(c.ang) * len, c.y - Math.sin(c.ang) * len); g.lineTo(c.x + Math.cos(c.ang) * len, c.y + Math.sin(c.ang) * len); g.stroke();
+    }
     FX.glint(g, c.x, c.y, c.len * .9 * (1 - k * .4), c.col, c.ang + Math.PI / 4);
   }
   g.restore();
@@ -601,6 +656,19 @@ function draw(rdt = 0) {
   FX.drawFore(g, { x: cam.x || W / 2, y: cam.y || H / 2, z: cam.ze || 1 });   // the out-of-focus lights near the lens
   drawGrade();
   if (world.lens.length) { g.setTransform(DPR, 0, 0, DPR, 0, 0); drawLens(); }
+}
+// A band of warm light running diagonally across the board as a formation lands (a sheen on lacquer), clipped to the
+// board: one gradient rectangle a frame while it runs
+function drawSweep(sw) {
+  const k = sw.t / sw.dur, x0 = GX - S * .3, y0 = GY - S * .3, w = S * 4.6, c = x0 - w * .25 + w * 1.5 * k;
+  g.save();
+  g.beginPath(); g.rect(x0, y0, w, w); g.clip();
+  g.globalCompositeOperation = "lighter"; g.globalAlpha = .2 * Math.sin(Math.PI * k);
+  g.translate(c, y0 + w / 2); g.rotate(.45);
+  const gr = g.createLinearGradient(-S * .55, 0, S * .55, 0);
+  gr.addColorStop(0, "rgba(255,236,190,0)"); gr.addColorStop(.5, "rgba(255,236,190,1)"); gr.addColorStop(1, "rgba(255,236,190,0)");
+  g.fillStyle = gr; g.fillRect(-S * .55, -w, S * 1.1, w * 2);
+  g.restore();
 }
 // the danger vignette (red, breathing in on every bomb tick) and the warm afterglow of the blast, in screen space
 function drawGrade() {
@@ -700,7 +768,7 @@ function drawBlade(b) {
     return [u * u * b.x0 + 2 * u * t * b.cx + t * t * b.x1, u * u * b.y0 + 2 * u * t * b.cy + t * t * b.y1];
   };
   const N = 18, pts = [];
-  for (let i = 0; i <= N; i++) pts.push(P(tail + (head - tail) * i / N));
+  const along = (h, t) => { pts.length = 0; for (let i = 0; i <= N; i++) pts.push(P(t + (h - t) * i / N)); };
   const ribbon = (w) => {
     const L = [], R = [];
     for (let i = 0; i <= N; i++) {
@@ -714,6 +782,13 @@ function drawBlade(b) {
     for (let i = R.length - 1; i >= 0; i--) g.lineTo(...R[i]);
     g.closePath(); g.fill();
   };
+  // its afterimage first (owner, 2026-12-04: more detail): the same stroke a beat behind, wider and faint
+  if (k < 1 && head > .14 && !REDUCED) {
+    along(head - .12, Math.max(0, tail - .12));
+    g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = .16 * fade; g.fillStyle = b.glow;
+    ribbon(b.w * 2.4); g.restore();
+  }
+  along(head, tail);
   g.save();
   g.globalCompositeOperation = "lighter";
   g.globalAlpha = .45 * fade; g.fillStyle = b.glow; ribbon(b.w * 3.2);
@@ -798,6 +873,14 @@ function tinted(src, col) {
 }
 const tintedSplat = (i, col) => tinted(SPLATS[i], col);
 function juice(x, y, col, n = 18, power = 1, dx = 0, dy = 0) {
+  juiceDrops(x, y, col, n, power, dx, dy);
+  world.mists.push({ x, y, col, r0: S * .15, r1: S * .9 * power, age: 0, dur: .55 });
+  // the stain it leaves on the wall (fxkit.js): the juice soaking into the wood, wet and lit at first, drying; a run
+  // or two creeping down from it. The wall's stains fade slowly (see step).
+  FX.stain(x, y, col, power);
+}
+// juice in flight only (no stain, no mist): the drops and a fine spray
+function juiceDrops(x, y, col, n = 18, power = 1, dx = 0, dy = 0) {
   for (let i = 0; i < n; i++) {
     // most of the juice sprays along the stroke and out of the cut, some everywhere
     const along = Math.random() < .6, a = along ? Math.atan2(dy, dx) + (Math.random() - .5) * 1.4 + (Math.random() < .5 ? Math.PI / 2 : -Math.PI / 2) * .6
@@ -811,78 +894,228 @@ function juice(x, y, col, n = 18, power = 1, dx = 0, dy = 0) {
     world.drops.push({ x, y, vx: Math.cos(a) * v + dx * 200, vy: Math.sin(a) * v - 60 + dy * 200, r: .6 + Math.random() * .8, col,
                        life: .18 + Math.random() * .25, juice: true, spray: true });
   }
-  world.mists.push({ x, y, col, r0: S * .15, r1: S * .9 * power, age: 0, dur: .55 });
-  // the stain it leaves on the wall (fxkit.js): the juice soaking into the wood, wet and lit at first, drying; a run
-  // or two creeping down from it. The wall's stains fade slowly (see step).
-  FX.stain(x, y, col, power);
-  // (juice on the camera - lensSplat - is off: the owner didn't want the big splash sliding down the screen)
 }
 
-// Juice on the camera: a splat on the glass in front of everything - see-through, with a wet rim and a glint -
-// that clings a moment, slides down, runs streaks below it, and fades. A few at most.
-function lensSplat(x, y, col, power = 1) {
-  if (world.lens.length > 6) return;
-  const k = Math.min(4, 1 + Math.floor(Math.random() * 3 * power));
-  for (let i = 0; i < k; i++) {
-    const R = (i ? 22 + Math.random() * 40 : 75 + Math.random() * 80) * Math.min(1.5, power) * Math.max(.7, Math.min(1.3, W / 1000));
-    const lx = Math.max(R, Math.min(W - R, x + (Math.random() - .5) * 360)), ly = Math.max(R, Math.min(H * .8, y + (Math.random() - .6) * 260));
-    world.lens.push({ x: lx, y: ly, R, col, ang: Math.random() * 6.3, splat: Math.floor(Math.random() * 4), age: 0,
-                      dur: 2.6 + Math.random() * 1.8, vy: -6 + Math.random() * 6,
-                      trails: Array.from({ length: 1 + Math.floor(Math.random() * 3) }, () => ({
-                        dx: (Math.random() - .5) * R * .9, w: R * (.08 + Math.random() * .08), len: 0, max: R * (1 + Math.random() * 2.2), v: 30 + Math.random() * 60 })) });
-  }
+// Juice in the eye (owner, 2026-12-04: "splatters that get on your camera almost as if juice is hitting you in the
+// eye"): a drop leaves the cut and flies AT the camera - small and far at first, growing fast as it comes (it keeps
+// the scene's slow motion, but never slower than a third) - and hits the glass: a flash, the splat punching out
+// past its size and settling, a ring of satellite droplets flung out round it. Then it clings, out of focus, a wet
+// rim and a glint on it, sags a few pixels and fades within two seconds. Small and few, never more than five at once
+// (two on a phone), one every 0.38 s at most, kept above the HUD; it never slides down the screen (the old big
+// splash was taken off for that, owner 2026-11-18).
+let lensNext = 0;
+function lensShot(x, y, col, power = 1) {
+  if (state.skip || REDUCED || !W) return;
+  const now = performance.now();
+  if (now < lensNext || world.lens.length >= (PHONE ? 2 : 5)) return;
+  lensNext = now + 380;
+  const sx = W / 2 + (x - cam.x) * cam.ze, sy = H / 2 + (y - cam.y) * cam.ze;   // where the cut is on screen
+  const R = (95 + Math.random() * 85) * power * Math.max(.55, Math.min(1.2, Math.min(W, H) / 760));
+  const bx = W / 2, by = GY + 2 * S;                    // it flies out from the board towards the viewer
+  let tx = sx + (sx - bx) * .55 + (Math.random() - .5) * W * .26, ty = sy + (sy - by) * .45 + (Math.random() - .5) * H * .22;
+  tx = Math.max(R * .7, Math.min(W - R * .7, tx)); ty = Math.max(R * .7, Math.min(GY + 4 * S - R * .4, ty));
+  const r = Math.random;
+  world.lens.push({ col, sx: Math.max(0, Math.min(W, sx)), sy: Math.max(0, Math.min(H, sy)), x: tx, y: ty, R, t: 0, fly: .16 + r() * .08, age: -1,
+                    ang: r() * 6.3, splat: Math.floor(r() * 4), dur: 2.2 + r() * .8, vy: 0,
+                    dots: Array.from({ length: PHONE ? 5 : 8 + Math.floor(r() * 6) }, () => ({ a: r() * 6.3, d: .62 + r() ** 1.6 * .95, r: .025 + r() * .06, el: 1.2 + r() * 1.8 })),
+                    trails: r() < .5 ? [{ dx: (r() - .5) * R * .5, w: R * (.05 + r() * .05), len: 0, max: R * (.25 + r() * .5), v: 14 + r() * 22 }] : [] });
+}
+// the splat as it sits on the lens: the juice render, tinted, softened (out of focus) and kept small; built once per
+// splat and colour
+const lensCache = new Map();
+function lensSprite(i, col) {
+  const key = i + col;
+  if (lensCache.has(key)) return lensCache.get(key);
+  const src = SPLATS[i];
+  if (!src || !src.complete || !src.naturalWidth) return null;
+  // tinted at its own small size (not through the full-size tint cache: ~0.5 MB a colour there, 0.16 MB here)
+  const n = PHONE ? 128 : 200, mk = () => { const c = document.createElement("canvas"); c.width = c.height = n; return [c, c.getContext("2d")]; };
+  const k = n * .84 / Math.max(src.naturalWidth, src.naturalHeight), w = src.naturalWidth * k, h = src.naturalHeight * k, ox = (n - w) / 2, oy = (n - h) / 2;
+  const [t, tx] = mk();
+  tx.drawImage(src, ox, oy, w, h);
+  tx.globalCompositeOperation = "multiply"; tx.fillStyle = col; tx.fillRect(0, 0, n, n);   // colour x the liquid's shading
+  tx.globalCompositeOperation = "destination-in"; tx.drawImage(src, ox, oy, w, h);         // back to its own outline
+  tx.globalCompositeOperation = "source-over";
+  const gl = glintsOf(src);
+  if (gl) { tx.globalAlpha = .9; tx.drawImage(gl, ox, oy, w, h); }                       // and its gloss on top
+  if (PHONE || !("filter" in tx)) { lensCache.set(key, t); return t; }
+  const [c, x] = mk();                                     // out of focus: a soft copy, the sharp one faint over it
+  x.filter = "blur(1.4px)"; x.drawImage(t, 0, 0); x.filter = "none"; x.globalAlpha = .55; x.drawImage(t, 0, 0);
+  lensCache.set(key, c);
+  return c;
 }
 function drawLens() {
+  const drop = FX.sprite.droplet, glow = FX.sprite.glow;
   for (const L of world.lens) {
-    const fade = Math.min(1, L.age / .06) * (1 - Math.max(0, (L.age - L.dur * .55) / (L.dur * .45)));
-    const st = tintedSplat(L.splat, L.col);
-    g.save();
-    g.globalAlpha = .5 * fade;
+    if (L.age < 0) {                           // in flight towards the lens: it grows as it comes
+      const k = Math.min(1, L.t / L.fly), e = k * k, x = L.sx + (L.x - L.sx) * e, y = L.sy + (L.y - L.sy) * e, r = L.R * (.03 + .3 * k * k * k);
+      g.globalAlpha = .95; g.drawImage(drop(L.col), x - r, y - r, r * 2, r * 2);
+      g.globalCompositeOperation = "lighter"; g.globalAlpha = .3 * k;
+      g.drawImage(glow(L.col), x - r * 2.2, y - r * 2.2, r * 4.4, r * 4.4);
+      g.globalCompositeOperation = "source-over";
+      continue;
+    }
+    const a = L.age, s = a < .09 ? .55 + .55 * Math.sin(a / .09 * Math.PI / 2) : 1.1 - .1 * Math.min(1, (a - .09) / .14);
+    const fade = 1 - Math.max(0, (a - L.dur * .55) / (L.dur * .45)), R = L.R * s;
+    if (a < .16) {                             // the hit: the whole view blinks the juice's colour, a flash where it lands
+      const k = 1 - a / .16;
+      g.globalAlpha = .1 * k; g.fillStyle = L.col; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = "lighter"; g.globalAlpha = .55 * k;
+      g.drawImage(glow(L.col), L.x - R * 1.5, L.y - R * 1.5, R * 3, R * 3);
+      g.globalAlpha = .35 * k; g.drawImage(glow("#fff2d0"), L.x - R * .7, L.y - R * .7, R * 1.4, R * 1.4);
+      g.globalCompositeOperation = "source-over";
+    }
     g.fillStyle = L.col;
-    for (const t of L.trails) {                // the runs it leaves on the glass
+    for (const t of L.trails) {                // a short run below it
+      g.globalAlpha = .4 * fade;
       g.fillRect(L.x + t.dx - t.w / 2, L.y, t.w, t.len);
-      g.beginPath(); g.arc(L.x + t.dx, L.y + t.len, t.w * .85, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(L.x + t.dx, L.y + t.len, t.w * .8, 0, Math.PI * 2); g.fill();
     }
+    for (const d of L.dots) {                  // the droplets flung out round it, stretched along their flight
+      const dd = d.d * L.R * Math.min(1, s * 1.05), x = L.x + Math.cos(d.a) * dd, y = L.y + Math.sin(d.a) * dd, r = d.r * L.R;
+      g.globalAlpha = .72 * fade;
+      g.beginPath(); g.ellipse(x, y, r * d.el, r, d.a, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = .5 * fade; g.drawImage(drop(L.col), x - r * .7, y - r * .7, r * 1.4, r * 1.4);
+    }
+    const st = lensSprite(L.splat, L.col);
     if (st) {
-      g.translate(L.x, L.y); g.rotate(L.ang);
-      const k = L.R * 2 / Math.max(st.width, st.height);
-      g.globalAlpha = .62 * fade;
-      g.filter = "blur(1.6px)";               // it is on the lens, out of focus
-      g.drawImage(st, -st.width * k / 2, -st.height * k / 2, st.width * k, st.height * k);
-      g.filter = "none";
-      g.rotate(-L.ang); g.translate(-L.x, -L.y);
+      g.save(); g.translate(L.x, L.y); g.rotate(L.ang);
+      g.globalAlpha = .82 * fade; g.drawImage(st, -R, -R, R * 2, R * 2);
+      g.restore();
     }
-    // the wet look: a darker rim and a bright glint, as light catches the drop on the lens
-    g.globalAlpha = .35 * fade;
-    g.strokeStyle = shade(L.col, -.45); g.lineWidth = Math.max(1.5, L.R * .05);
-    g.beginPath(); g.arc(L.x, L.y, L.R * .52, 0, Math.PI * 2); g.stroke();
-    const gl = g.createRadialGradient(L.x - L.R * .18, L.y - L.R * .2, 0, L.x - L.R * .18, L.y - L.R * .2, L.R * .3);
-    gl.addColorStop(0, "rgba(255,255,255,.9)"); gl.addColorStop(1, "rgba(255,255,255,0)");
-    g.globalAlpha = .8 * fade; g.fillStyle = gl;
-    g.beginPath(); g.ellipse(L.x - L.R * .18, L.y - L.R * .2, L.R * .3, L.R * .16, -.6, 0, Math.PI * 2); g.fill();
-    g.restore();
+    // the light catching the wet juice on the glass: a soft glint up and left of its heart
+    g.globalCompositeOperation = "lighter"; g.globalAlpha = .45 * fade;
+    g.drawImage(glow("#fff2d0"), L.x - R * .45, L.y - R * .4, R * .42, R * .24);
+    g.globalCompositeOperation = "source-over";
   }
+  g.globalAlpha = 1;
 }
 // A cut fruit comes apart in 3D: its two halves start as the whole fruit, split along the stroke and swing open
 // (the Blender openR / openL frames, OPEN_T long) as they fly apart, then rock on their backs as they roll away.
 const OPEN_T = .24;
-function slice(f, dirx, diry) {
+// How a fruit comes apart (owner, 2026-12-04: "more different ways fruits can be sliced than just in half"):
+//   half      the two Blender halves swing open and roll away (as before)
+//   iai       the blade passes and nothing happens - the fruit hangs whole with a white-hot seam for a heartbeat (real
+//             time, so it reads in slow motion), the halves slide off each other along the cut, then burst apart
+//   quarters  the halves open, then a second flick of the blade splits each across: four half-moons
+//   wedges    each opened half is chopped into three wedges by two flicks: six pieces, like a cut orange
+//   chop      each opened half is chopped into three strips
+// The later cuts clip the halves' own rendered flesh face (the "wob" frames: the face of the half, rind and all),
+// so every piece shows real flesh; a thin wet line marks each new cut. Specials (stars, peaches, frost, bomb) keep
+// their halves and their own burst. Skip and reduced motion always cut in half. A line picks its style from its own
+// cells and count (lineStyle), so a replay of the same round cuts the same way.
+const SPLIT_N = { quarters: 2, wedges: 3, chop: 3 };
+const PLAIN = new Set(["SC", "PW2", "PW3", "PW5", "PW10", "FRZ", "BOMB"]);
+function slice(f, dirx, diry, style = "half") {
   if (!f || f.gone) return;
   f.gone = true;
   const l = Math.hypot(dirx, diry) || 1, dx = dirx / l, dy = diry / l;
   const m = META.fruit[SPRITE(f.id)] || {}, col = m.juice || "#fff";
+  if (state.skip || REDUCED || PLAIN.has(f.id)) style = "half";
+  if (PHONE && (style === "wedges" || style === "chop")) style = "quarters";   // (fewer pieces on a phone)
+  const iai = style === "iai", hold = iai ? .3 + Math.random() * .08 : 0;
   const rot = Math.atan2(dy, dx) - Math.PI / 2;    // the sprites' cut line (their local y) along the stroke
+  const pair = [];
   if (m.clips && m.clips.openR) for (const s of [1, -1]) {
-    // the right half (local +x) goes off to the stroke's right, the left half to its left
-    const ox = dy * s, oy = -dx * s, v = S * (2.4 + Math.random() * .9), vs = 4.5 + Math.random() * 3;
-    world.pieces.push({ id: f.id, half: true, side: s > 0 ? "openR" : "openL", age: 0, vt: 1500, g: f.g, x: f.x, y: f.y,
-                        vx: f.vx * .5 + ox * v + dx * 90, vy: f.vy * .55 + oy * v - 120,
-                        rot, vr: 0, vr0: s * (2 + Math.random() * 3), spin: -vs * OPEN_T, vs, size: f.size });
+    // the right half (local +x) goes off to the stroke's right, the left half to its left; an iai cut's halves also
+    // slide along the cut, the upper one off the lower
+    const ox = dy * s, oy = -dx * s, v = S * (2.4 + Math.random() * .9) * (iai ? 1.15 : 1), vs = 4.5 + Math.random() * 3;
+    const shear = iai ? s * S * 1.3 : 0;
+    const vx = f.vx * .5 + ox * v + dx * (90 + shear), vy = f.vy * .55 + oy * v - 120 + dy * shear;
+    const p = { id: f.id, half: true, side: s > 0 ? "openR" : "openL", age: 0, vt: 1500, g: f.g, x: f.x, y: f.y,
+                vx: iai ? 0 : vx, vy: iai ? 0 : vy, gvx: vx, gvy: vy,
+                rot, vr: 0, vr0: s * (2 + Math.random() * 3), spin: -vs * OPEN_T, vs, size: f.size,
+                hold, hold0: hold, cdx: dx, cdy: dy, sgn: s, col, seam: iai && s > 0,
+                split: SPLIT_N[style] ? { kind: style, at: OPEN_T + .03 + Math.random() * .06 } : null };
+    world.pieces.push(p); pair.push(p);
   }
-  juice(f.x, f.y, col, 22, f.id === "JM" ? 2 : 1, dx, dy);
-  FX.cut(f, dx, dy);                         // beads, chunks, seeds, sparkles; a special fruit's burst
-  world.cuts.push({ x: f.x, y: f.y, ang: Math.atan2(dy, dx), len: f.size * .6, col, age: 0, dur: .22 });
-  SFX.squish(f.id);
+  const burst = () => {
+    juice(f.x, f.y, col, iai ? 26 : 22, (f.id === "JM" ? 2 : 1) * (iai ? 1.25 : 1), dx, dy);
+    FX.cut(f, dx, dy);                       // beads, chunks, seeds, sparkles; a special fruit's burst
+    SFX.squish(f.id);
+    // now and then the juice comes straight at the camera (owner, 2026-12-04): the big and heavy cuts more often
+    const lensP = style === "iai" ? .55 : style === "wedges" ? .45 : f.id === "H1" || f.id === "JM" ? .3 : style === "half" ? .08 : .18;
+    if (Math.random() < lensP) lensShot(f.x, f.y, col, f.id === "JM" ? 1.3 : 1);
+  };
+  world.cuts.push({ x: f.x, y: f.y, ang: Math.atan2(dy, dx), len: f.size * (iai ? .75 : .6), col, age: 0, dur: iai ? .32 : .22 });
+  if (iai && pair.length) {
+    juiceDrops(f.x, f.y, col, 5, .45, dx, dy);   // a thin spray as the blade passes; the rest when it comes apart
+    pair[0].onGo = () => { burst(); FX.glowFlash(f.x, f.y, col, f.size * 2.4, .3, .55); };
+  } else burst();
+}
+// The pieces a split half becomes, in the half's own frame (its flesh disc centred on 0,0, radius rd): a clip
+// polygon, its centre of mass (where it is drawn from), and the new cut edges (each a wet line). n=2/3 sectors cut
+// through the centre (quarters / wedges); chop: three parallel strips.
+function splitShapes(kind, rd, a0) {
+  const B = rd * 1.9, out = [];
+  if (kind === "chop") {
+    const a = rd * .3, h = Math.sqrt(rd * rd - a * a), c = Math.cos(a0), s = Math.sin(a0);
+    const P = (u, v) => [u * c - v * s, u * s + v * c];
+    for (const [u0, u1, uc] of [[-B, -a, -(a + (rd - a) * .42)], [-a, a, 0], [a, B, a + (rd - a) * .42]]) {
+      const edges = [];
+      for (const u of [u0, u1]) if (Math.abs(u) < B) edges.push([...P(u, -h), ...P(u, h)]);
+      out.push({ poly: [P(u0, -B), P(u1, -B), P(u1, B), P(u0, B)], c: P(uc, 0), edges });
+    }
+    return out;
+  }
+  const n = kind === "wedges" ? 3 : 2, span = Math.PI * 2 / n, d = 4 * rd * Math.sin(span / 2) / (3 * span);
+  for (let i = 0; i < n; i++) {
+    const s0 = a0 + i * span, s1 = s0 + span, poly = [[0, 0]];
+    for (let j = 0; j <= 3; j++) { const a = s0 + span * j / 3; poly.push([Math.cos(a) * B, Math.sin(a) * B]); }
+    const mid = (s0 + s1) / 2;
+    out.push({ poly, c: [Math.cos(mid) * d, Math.sin(mid) * d],
+               edges: [s0, s1].map(a => [0, 0, Math.cos(a) * rd, Math.sin(a) * rd]) });
+  }
+  return out;
+}
+function splitPiece(p, born) {
+  p.dead = true;
+  const rd = p.size * .41, a0 = Math.random() * Math.PI, c = Math.cos(p.rot), s = Math.sin(p.rot);
+  const dark = shade(p.col, -.5);
+  for (const sh of splitShapes(p.split.kind, rd, a0)) {
+    const wx = sh.c[0] * c - sh.c[1] * s, wy = sh.c[0] * s + sh.c[1] * c, dl = Math.hypot(wx, wy) || 1;
+    const v = S * (1.3 + Math.random() * .8);
+    born.push({ id: p.id, half: true, sub: true, side: p.side, age: OPEN_T + .01, vt: 1500, g: p.g, x: p.x + wx, y: p.y + wy,
+                vx: p.vx * .7 + wx / dl * v, vy: p.vy * .7 + wy / dl * v - S * .5, rot: p.rot, vr: p.vr * .5 + (Math.random() - .5) * 9,
+                spin: p.spin, vs: p.vs * .6, size: p.size, poly: sh.poly, cx: sh.c[0], cy: sh.c[1], edges: sh.edges, col: p.col, dark });
+  }
+  // the second stroke: a quick flick of the blade across each new cut, a flash, a little juice
+  const cuts = p.split.kind === "chop" ? [a0 + Math.PI / 2] : p.split.kind === "wedges" ? [a0, a0 + Math.PI * 2 / 3] : [a0];
+  for (const a of cuts) {
+    const wa = a + p.rot, ux = Math.cos(wa), uy = Math.sin(wa), R = p.size * .62;
+    world.blades.push({ x0: p.x - ux * R, y0: p.y - uy * R, x1: p.x + ux * R, y1: p.y + uy * R, cx: p.x, cy: p.y, path: null, dur: .08, age: 0, glow: "#dff4ff", w: 6 });
+    world.cuts.push({ x: p.x, y: p.y, ang: wa, len: p.size * .45, col: p.col, age: 0, dur: .18 });
+    juiceDrops(p.x, p.y, p.col, 7, .55, ux, uy);
+  }
+  SFX.chop();
+}
+// a split piece: the half's flesh face clipped to its shape, a wet line along each new cut
+function drawSub(p) {
+  g.save();
+  g.translate(p.x, p.y); g.rotate(p.rot); g.translate(-p.cx, -p.cy);
+  g.beginPath(); g.moveTo(p.poly[0][0], p.poly[0][1]); for (const q of p.poly) g.lineTo(q[0], q[1]); g.closePath();
+  g.clip();
+  drawFruit(g, p.id, "wob", p.spin, 0, 0, p.size, 0, 1, p.side === "openL");
+  const lw = Math.max(1, p.size * .016);
+  g.lineCap = "round";
+  for (const [x0, y0, x1, y1] of p.edges) {
+    g.globalAlpha = .6; g.strokeStyle = p.dark; g.lineWidth = lw * 1.6;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.globalAlpha = .55; g.strokeStyle = "#fff"; g.lineWidth = lw * .6;   // the wet glint beside it
+    g.beginPath(); g.moveTo(x0 - lw, y0 - lw); g.lineTo(x1 - lw, y1 - lw); g.stroke();
+  }
+  g.restore();
+}
+// A line's cut style, from its own cells, count and fruit (no randomness: a replay cuts the same way). Heavy lines
+// (4 of a kind, watermelon, pineapple) get the showier cuts.
+function lineStyle(e, w, idx) {
+  let h = 2166136261;
+  const last = w.cells[w.cells.length - 1];
+  for (const v of [e.n || 0, idx, w.count, w.cells[0][0], w.cells[0][1], last[0], last[1], w.sym.charCodeAt(0), w.sym.charCodeAt(1) || 0])
+    h = Math.imul(h ^ v, 16777619);
+  const u = ((h >>> 0) % 1000) / 1000;
+  if (w.count >= 4 || w.sym === "H1" || w.sym === "H2") return u < .4 ? "iai" : u < .7 ? "wedges" : "quarters";
+  return u < .4 ? "half" : u < .65 ? "quarters" : u < .82 ? "chop" : "wedges";
 }
 
 async function swipe(x0, y0, x1, y1, ms, glow = "#7fd4ff", w = 14, path = null) {
@@ -897,7 +1130,7 @@ async function swipe(x0, y0, x1, y1, ms, glow = "#7fd4ff", w = 14, path = null) 
 }
 
 /* slash a line of cells: the blade enters before the first and leaves after the last */
-async function slashLine(cells, glow) {
+async function slashLine(cells, glow, style = "half") {
   const fr = cells.map(([r, c]) => world.fruit.find(o => o.r === r && o.c === c && !o.gone && o.wave === curWave));
   const ms = 100 + 20 * cells.length;
   // aim where each fruit will be when the blade reaches it (they keep falling while it travels)
@@ -916,7 +1149,7 @@ async function slashLine(cells, glow) {
   const segs = pts.length + 1;
   pts.forEach((p, i) => {
     const prev = i ? pts[i - 1] : { x: x0, y: y0 }, nx = pts[i + 1] || { x: x1, y: y1 };
-    setTimeout(() => slice(fr[i], nx.x - prev.x, nx.y - prev.y), (i + 1) / segs * ms / speed());
+    setTimeout(() => slice(fr[i], nx.x - prev.x, nx.y - prev.y, style), (i + 1) / segs * ms / speed());
   });
   await blade;
 }
@@ -939,7 +1172,7 @@ function fallTime(dy, v0, vt, g) {
 function dropBoard(e, catchIt = false) {
   curWave++;
   const pace = Math.min(1.7, e.pace * (e.frenzy ? 1.1 : 1));
-  const FALL = .9;   // overall fall speed: 10% slower (owner, 2026-11-18). Speeds scale by FALL, gravity by FALL^2
+  const FALL = .95;  // overall fall speed: 10% slower (owner, 2026-11-18), then a touch quicker (2026-12-04: "slightly faster")
   const g = 720 * (H / 786) * pace * pace * FALL * FALL;   // a touch floaty: they fall a little slower than real   // so the bottom row is still on screen when the last fruit pops
   const jobs = (e.power || []).length + (e.wins || []).length + ((e.scatters || []).length >= 3 ? 1 : 0) + (e.bomb ? 2 : 0);
   const work = .1 + jobs * .08;
@@ -985,8 +1218,8 @@ function dropBoard(e, catchIt = false) {
   // the blade strikes as the formation reaches the board; the next wave waits until this one has mostly fallen away.
   // `near`: a beat before it gets there, when the slow motion starts so the catch is already slow when it lands;
   // `clear`: a released formation gets this long to fall away before the next one may come down on it.
-  return { fruits, blk, hang: untilSim(cut), near: untilSim(cut - .1), through: untilSim(cut + work + .45 / (pace * FALL)),
-           clear: () => untilSim(simClock + .3 / (pace * FALL)) };
+  return { fruits, blk, hang: untilSim(cut), near: untilSim(cut - .1), through: untilSim(cut + work + .36 / (pace * FALL)),
+           clear: () => untilSim(simClock + .22 / (pace * FALL)) };
 }
 function releaseOne(f) { f.rel = true; if (f.vtOwn) f.vt = f.vtOwn; }
 function releaseBoard(fruits, blk) { blk.released = true; for (const f of fruits) releaseOne(f); }   // (they fall on by themselves)
@@ -1000,15 +1233,29 @@ async function playWave(e) {
   const catchIt = !state.skip && !e.bomb && (e.wins.length > 0 || (e.power || []).length > 0 || sc0.length >= 2);
   const slowTo = e.frenzy ? .3 : .1;
   const { fruits, blk, hang, near, through, clear } = dropBoard(e, catchIt);
+  // The frenzy's edge (owner, 2026-12-04: "something to make players feel more edge"): while a wave comes down, the
+  // screen's edges darken red by that wave's real bomb chance (the heat gauge's number), and from half the cap on a
+  // heartbeat sounds as it lands. A safe landing lets the breath out in a warm glow; a bomb wave carries on from here
+  // into its own tension beat. Nothing is faked: the darker it gets, the likelier a bomb really is.
+  const heat = e.frenzy && !state.skip && !REDUCED ? Math.min(1, (e.bombChance || 0) / .2) : 0;
+  if (heat > .15) {
+    grade.dangerTo = .1 + .4 * heat;
+    if (heat > .5) near.then(() => SFX.heartbeat(Math.round(heat * 3)));
+  }
   if (catchIt && e.wins.length && sc0.length < 2) {
     await near;
     tweenTime(slowTo, 300);
     if (!e.frenzy) SFX.slowIn();
     SFX.music.duck(e.frenzy ? .75 : .5, 500);
+    ring(W / 2, GY + 2 * S, "#ffe2a8", S * .6, S * 4.4, .7, 3, .28);   // time slows: a ripple out of the board
   }
   await hang;
-  // the wave reaches the board: a soft bloom of the room's light behind it
-  if (!state.skip) FX.glowFlash(W / 2, GY + 2 * S, e.frenzy ? "#ffae42" : "#ffe2a8", S * 6.5, .5, e.frenzy ? .22 : .3);
+  if (heat > .15 && !e.bomb) { grade.dangerTo = 0; grade.warm = Math.max(grade.warm, .2 * heat); }
+  // the wave reaches the board: a soft bloom of the room's light behind it, and a sheen runs across the formation
+  if (!state.skip) {
+    FX.glowFlash(W / 2, GY + 2 * S, e.frenzy ? "#ffae42" : "#ffe2a8", S * 6.5, .5, e.frenzy ? .22 : .3);
+    if (!REDUCED) world.sweeps.push({ t: 0, dur: e.frenzy ? .4 : .55 });
+  }
   if (e.frenzy) { frenzyStats.waves = e.n + 1; frenzyStats.best = Math.max(frenzyStats.best, e.waveWin || 0);
                   frenzyStats.peaches += (e.power || []).filter(p => p.kind === "mult").length; }
   if (e.bomb) {
@@ -1071,9 +1318,14 @@ async function playWave(e) {
   const cutLine = async (w, overlap) => {
     const ends = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c) || cell(r, c));
     const mid = { x: (ends[0].x + ends[1].x) / 2, y: (ends[0].y + ends[1].y) / 2 };
-    const cutting = slashLine(w.cells, glow);
+    const style = lineStyle(e, w, e.wins.indexOf(w));
+    if (style === "iai" && !state.skip && !REDUCED) {   // the iai: a thin glint runs the whole line first, the blade rings
+      SFX.iai();
+      world.cuts.push({ x: mid.x, y: mid.y, ang: Math.atan2(ends[1].y - ends[0].y, ends[1].x - ends[0].x), len: Math.max(W, H) * .55, col: "#fff2d0", age: 0, dur: .3 });
+    }
+    const cutting = slashLine(w.cells, glow, style);
     await sleep(55);                                  // the next line starts while this blade is still out
-    if (heavy(w)) { hitStop(55); camPunch(.035); shake = Math.max(shake, .3); }   // a heavy cut lands: a few frames' freeze
+    if (heavy(w)) { hitStop(55); camPunch(.035); shake = Math.max(shake, .25); }   // a heavy cut lands: a few frames' freeze
     const e2 = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c));
     const px = e2.every(Boolean) ? (e2[0].x + e2[1].x) / 2 : mid.x, py = e2.every(Boolean) ? (e2[0].y + e2[1].y) / 2 : mid.y;
     pop(px, py - S * .2, fmt(fromHundredths(w.win)), "#ffe36b", Math.max(22, S * .3), 1.2, 40);
@@ -1092,28 +1344,31 @@ async function playWave(e) {
       if (!e.frenzy) SFX.slowIn();
       SFX.music.duck(e.frenzy ? .75 : .5, 500);
     }
+    // one gentle push-in on everything that pays, held for the whole wave (owner, 2026-12-04: the camera panning
+    // from line to line was annoying); the lines are picked out and cut in turn inside that one shot. A little
+    // quicker than before ("gameplay slightly faster"); an iai line waits for its fruit to come apart.
+    const iaiWait = w => (lineStyle(e, w, e.wins.indexOf(w)) === "iai" && !REDUCED ? 260 : 0);
+    camFocus(e.wins.flatMap(lineFruit));
     if (solo) {
+      await sleep(220);
       for (let i = 0; i < e.wins.length; i++) {
-        camFocus(lineFruit(e.wins[i]));
-        await sleep(i ? 300 : 400);                   // let the camera settle on the line
-        await lockLine(e.wins[i], 75);                // each fruit picked out, then the blade
+        await lockLine(e.wins[i], 62);                // each fruit picked out, then the blade
         await cutLine(e.wins[i]);
-        await sleep(220);                             // hold on the juice in slow motion
+        await sleep(Math.max(i < e.wins.length - 1 ? 110 : 170, iaiWait(e.wins[i])));   // hold on the juice in slow motion
       }
     } else {
-      camFocus(e.wins.flatMap(lineFruit));
-      await sleep(e.frenzy ? 160 : 300);
+      await sleep(e.frenzy ? 110 : 200);
       // every paying line picked out at once (each line's fruit one after another), then the blades
-      await Promise.all(e.wins.map(w => lockLine(w, e.frenzy ? 40 : 55)));
+      await Promise.all(e.wins.map(w => lockLine(w, e.frenzy ? 34 : 45)));
       const cuts = [];
       for (const w of e.wins) cuts.push(await cutLine(w, true));
       await Promise.all(cuts);
-      await sleep(e.frenzy ? 80 : 200);
+      await sleep(Math.max(e.frenzy ? 60 : 150, ...e.wins.map(iaiWait)));
     }
     camFocus(null);
-    SFX.music.duck(1, 900);
+    SFX.music.duck(1, 800);
     if (!e.frenzy) SFX.slowOut();
-    await tweenTime(1, 560);
+    await tweenTime(1, 420);
   } else {
     for (const w of e.wins) await cutLine(w);
   }
@@ -1124,7 +1379,9 @@ async function playWave(e) {
     if (!state.skip) {
       shock(W / 2, GY + 2 * S, S * (e.combo > 2 ? 4.6 : 3.6), .55, e.combo > 2 ? "#ff7ab0" : "#ffb347", S * .4);
       FX.glowFlash(W / 2, GY + 2 * S, e.combo > 2 ? "#ff7ab0" : "#ffb347", S * 5, .45, .35);
-      camPunch(e.combo > 2 ? .06 : .04); shake = Math.max(shake, e.combo > 2 ? .55 : .4);
+      camPunch(e.combo > 2 ? .06 : .04); shake = Math.max(shake, e.combo > 2 ? .45 : .32);
+      const f0 = e.wins.flatMap(lineFruit).find(Boolean);   // and the juice flies at the camera
+      if (f0) { const jc = ((META.fruit[SPRITE(f0.id)] || {}).juice) || "#ffd23a"; lensNext = 0; lensShot(f0.x, f0.y, jc, e.combo > 2 ? 1.2 : 1); }
     }
   }
   if (wm > 0) {                                       // the peaches either multiplied this wave's lines or fizzled
@@ -1151,7 +1408,7 @@ async function playWave(e) {
   await through;                                      // the next wave can start falling in behind this one
   if (catchIt) await clear();                         // (a caught formation leaves from the middle: give it room)
   if (e.side && e.side.length) sideFruit(e);
-  await sleep(e.frenzy ? 20 : 80);
+  await sleep(e.frenzy ? 20 : 50);
 }
 
 // The bonus icons (golden star fruit), cinematic (owner, 2026-11-18): the world nearly stops, the camera closes
@@ -1166,7 +1423,7 @@ async function starCinematic(sc, fruits) {
   SFX.slowIn(); SFX.music.duck(big ? .35 : .6, 900);
   SFX.music.cue("tension", { on: true });          // a low drone holds under the stars
   tweenTime(big ? .06 : .12, 420);
-  cam.maxZ = big ? 1.75 : 1.6;
+  cam.maxZ = big ? 1.55 : 1.4;
   camFocus(stars);
   await sleep(700);                                   // the camera glides in
   const gaps = big ? [620, 470, 360, 280, 230, 200] : [640, 520];
@@ -1201,7 +1458,7 @@ async function starCinematic(sc, fruits) {
   });
   setTimeout(() => SFX.gong(), 160 / speed());
   await sleep(650);                                   // the juice hangs in the air
-  cam.maxZ = 1.6;
+  cam.maxZ = CAM_Z;
   camFocus(null); SFX.slowOut(); SFX.music.duck(1, 1500);
   await tweenTime(1, 800);
   return true;
@@ -1256,7 +1513,7 @@ async function bombWave(e, fruits, blk) {
     SFX.slowIn(); SFX.music.duck(.3, 700);
     SFX.music.cue("tension", { on: true });
     tweenTime(.07, 380);
-    cam.maxZ = 1.85;
+    cam.maxZ = 1.7;
     camFocus([b]);
     await sleep(620);                                 // the camera settles on the bomb
     const gaps = [560, 440, 340, 260, 200];
@@ -1277,7 +1534,7 @@ async function bombWave(e, fruits, blk) {
   b.gone = true;
   grade.dangerTo = 0; grade.danger *= .3; grade.kick = 0; grade.warm = 1;
   if (cine) {                                         // ...and back out with the blast: a fast release, a punch
-    cam.maxZ = 1.6; cam.fast = true; camFocus(null); SFX.slowOut();
+    cam.maxZ = CAM_Z; cam.fast = true; camFocus(null); SFX.slowOut();
     tweenTime(1, 260);
   }
   hitStop(80);
@@ -1336,7 +1593,7 @@ async function slashWipe(col = "#ffd84a") {
     const fl = $("flash");
     fl.style.transition = "none"; fl.style.opacity = ".7";
     requestAnimationFrame(() => { fl.style.transition = "opacity .5s ease-out"; fl.style.opacity = "0"; });
-    shake = Math.max(shake, .5); camPunch(.05);
+    shake = Math.max(shake, .35); camPunch(.05);
     shock(W / 2, H / 2, Math.hypot(W, H) * .6, .55, col, S * .5);
   }, 150 / speed());
   await w;
@@ -1600,6 +1857,8 @@ async function bigWin(total) {
   const x = total / bet();
   if (x < 10) return;
   const tier = x >= 100 ? "EPIC WIN" : x >= 50 ? "MEGA WIN" : x >= 25 ? "SUPER WIN" : "BIG WIN";
+  // the cut into the win (owner, 2026-12-04: "add transitions"): a katana stroke across the screen, then the banner
+  await slashWipe(x >= 50 ? "#ff6ab0" : "#ffd84a");
   SFX.taiko(); SFX.music.cue("bigwin");
   banner(tier, fmt(0));
   SFX.coinShower();
@@ -1608,7 +1867,11 @@ async function bigWin(total) {
     const st = () => {
       const k = Math.min(1, (performance.now() - t0) / dur);
       $("bannerSub").textContent = fmt(cents(total * (1 - (1 - k) ** 2)));
-      if (Math.random() < .3) juice(Math.random() * W, Math.random() * H * .7, ["#ff3b4e", "#ffd23a", "#7fd61f", "#ff9a12"][Math.floor(Math.random() * 4)], 6, .7);
+      if (Math.random() < .3) {
+        const jx = Math.random() * W, jy = Math.random() * H * .7, jc = ["#ff3b4e", "#ffd23a", "#7fd61f", "#ff9a12"][Math.floor(Math.random() * 4)];
+        juice(jx, jy, jc, 6, .7);
+        if (Math.random() < .06) lensShot(jx, jy, jc, .8);   // (now and then one at the camera)
+      }
       k < 1 && !state.skipBig ? requestAnimationFrame(st) : res();
     };
     st();
@@ -2380,6 +2643,12 @@ const SFX = (() => {
     clack() {      // hyoshigi: two hard wooden modes and a click
       const j = 1 + (Math.random() - .5) * .06;
       tone(1180 * j, .07, .22, "sine", 0, .97); tone(2630 * j, .045, .12, "sine", 0, .97); noise(.025, 5200, 3000, 1.4, .28); },
+    // a piece's second cut: a short wet snick (quiet: a line of wedges plays several at once)
+    chop() { const j = 1 + (Math.random() - .5) * .12; noise(.05, 5600 * j, 2400, 1.6, .14); noise(.07, 1400 * j, 500, 1.2, .1); },
+    // juice hitting the lens: a soft wet slap close to the ear
+    lensHit() { const j = 1 + (Math.random() - .5) * .14; noise(.08, 2200 * j, 520, 1.1, .3); tone(150 * j, .07, .16, "sine", 0, .55); noise(.03, 6200, 3800, 2, .08, "bandpass", .03); },
+    // the iai beat: the blade's ring in the silence before the fruit comes apart
+    iai() { sample("sword_draw", { rate: 1.35, jitter: .03, gain: .7 }); tone(2480, .5, .05, "sine", .02, 1.003); tone(3720, .35, .025, "sine", .02, 1.002); },
     // the HUD's sounds, from zeqpz/orleans (owner, 2026-11-18): click, hover tick, menus, bonus buy, toggles
     uiClick() {
       if (sample("uiClick", { jitter: .03 })) return;
