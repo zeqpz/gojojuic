@@ -4,9 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Juice Dojo</title>
+<link rel="icon" href="data:,">  <!-- (no favicon request: a 404 there would show in the console) -->
+<script>
+// The phone tier (2026-12-03, as the sister games: zeqpz/falcos, zeqpz/orleans, High Peaks). iOS Safari kills a page that
+// outgrows its memory, and every animating, blended, filtered or fixed full-screen element is a GPU layer at its layout
+// size x DPR^2. Measured on the iPhone 12 profile (390x664 at 3x, Falcos' mem_trace.js), this game held ~400 MB at the
+// board and ~530 MB at its bonus peak against the ~290 / ~405 MB the sister games pass Engine's iPhone 12 at.
+// window.MOBILE (html.mob): every iOS browser, touch phones and tablets, and the lobby's own word for it (device=mobile);
+// ?mobile=1 / ?mobile=0 force it either way (QA). A phone gets: the phone fruit sheets (assets/fruit/s), music streamed
+// through one <audio> element instead of decoded, effects in mono at 32 kHz, no filters / blend modes / idle CSS
+// animation, the scenery absolute instead of fixed, no second canvas (Bonus button sparkles, win-screen fruit rain).
+// Everything the game draws on its one fx canvas - the cinematic FX included - is the same on a phone.
+window.MOBILE = (() => {
+  const p = new URLSearchParams(location.search), q = p.get("mobile");
+  if (q === "1" || q === "0") return q === "1";
+  if (p.get("device") === "mobile") return true;
+  const ua = navigator.userAgent || "", touch = (navigator.maxTouchPoints || 0) > 1;
+  const ios = /iP(hone|od|ad)|CriOS|FxiOS|EdgiOS/.test(ua) || (/Macintosh/.test(ua) && touch) || (navigator.platform === "MacIntel" && touch);
+  const small = Math.min(screen.width || 9999, screen.height || 9999) <= 820;
+  return ios || (touch && (/Android|Mobi|Tablet|Silk|Kindle/i.test(ua) || small));
+})();
+document.documentElement.classList.toggle("mob", window.MOBILE);
+</script>
 <link rel="stylesheet" href="hud.css">
 <link rel="stylesheet" href="bonus.css">
 <link rel="stylesheet" href="win.css">
+<link rel="stylesheet" href="info.css">
 <style>
   @font-face { font-family: "Fredoka"; src: url("assets/fredoka.ttf") format("truetype"); font-weight: 300 700; font-display: block; }
   :root {
@@ -19,9 +42,46 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #120c0a; color: var(--ink); font-family: var(--disp); user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   button { font-family: inherit; }
 
-  /* ---------- the dojo ---------- */
-  #bg { position: fixed; inset: 0; background: #1b120d url("assets/bg.webp") center / cover no-repeat; }
-  #bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 35%, rgba(10, 5, 3, .55) 100%); transition: background .8s; }
+  /* ---------- the scene (owner, 2026-11-18, late): "fit the vibe with the old 2000s fruit feel" - a glossy pre-rendered
+     casino hall: red lacquer, gold dragon pillars, a sunburst, and a beam of marquee bulbs that chase like a fruit
+     machine's (#bulbs, placed on the art's own bulbs by placeBulbs() in game.js). Two silk lanterns hang in front.
+     #bg = the wall (moves with the camera exactly, so the stains stay put on it); #mid = what hangs in front (moves
+     a touch more, for depth). Art: tools/gen_scene.py (CASINO) + tools/pack_casino.py.
+     Lag (owner, 2026-11-18): nothing here animates a filter - the lanterns' glow is a soft gradient whose opacity
+     breathes, the bulbs only fade, so the compositor does it all without repainting. */
+  #bg { position: fixed; inset: 0; overflow: hidden; background: #1a0605 url("assets/scene/casino.webp") center top / cover no-repeat; }
+  @media (orientation: portrait) { #bg { background-image: url("assets/scene/casino_tall.webp"); } }
+  #bulbs { position: absolute; inset: 0; z-index: 1; pointer-events: none; }   /* (over the wall's vignette) */
+  /* each bulb: a dark disk over the painted bulb while it is off, a bright flare while it is on (opacity only) */
+  #bulbs i { position: absolute; translate: -50% -50%; }
+  #bulbs i::before, #bulbs i::after { content: ""; position: absolute; border-radius: 50%; will-change: opacity;
+                                      animation: 1.32s steps(1, end) infinite; animation-delay: inherit; }
+  #bulbs i::before { inset: 29%; background: radial-gradient(circle, rgba(40, 12, 3, .74) 0 46%, rgba(40, 12, 3, .4) 60%, rgba(40, 12, 3, 0) 74%); animation-name: bulbOff; }
+  #bulbs i::after { inset: 0; opacity: 0; animation-name: bulbOn;
+                    background: radial-gradient(circle, #ffffff 0 9%, rgba(255, 244, 200, .95) 14%, rgba(255, 214, 110, .6) 26%, rgba(255, 170, 40, .22) 48%, rgba(255, 140, 20, 0) 70%); }
+  @keyframes bulbOn { 0% { opacity: 1; } 34% { opacity: 0; } }
+  @keyframes bulbOff { 0% { opacity: 0; } 34% { opacity: 1; } }
+  body.winning #bulbs i::before, body.winning #bulbs i::after { animation-duration: .44s; }
+  body.frenzy #bulbs i::before, body.frenzy #bulbs i::after { animation-duration: .66s; }
+  #mid { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+  #mid .sc { position: absolute; pointer-events: none; will-change: rotate; }
+  #mid .lantern { top: -1.5vh; height: min(22vh, 15vw); aspect-ratio: 300 / 520; transform-origin: 50% 0; translate: -50% 0;
+                  animation: swayL 4.6s ease-in-out infinite alternate; }
+  #mid .lantern img { position: relative; display: block; height: 100%; width: auto; }
+  #mid .lantern i { position: absolute; left: -60%; right: -60%; top: 10%; height: 70%; border-radius: 50%; will-change: opacity;
+                    background: radial-gradient(closest-side, rgba(255, 150, 50, .55), rgba(255, 110, 30, .2) 55%, rgba(255, 90, 20, 0));
+                    animation: glowL 3.1s ease-in-out infinite alternate; }
+  #mid .lantern.l { left: 24%; }
+  #mid .lantern.r { left: 76%; animation-duration: 5.2s; animation-delay: -1.7s; }
+  #mid .lantern.r i { animation-duration: 2.7s; animation-delay: -.9s; }
+  @media (orientation: portrait) {
+    #mid .lantern { height: 9vh; top: 3.5vh; }
+    #mid .lantern.l { left: 14%; } #mid .lantern.r { left: 86%; }
+  }
+  @keyframes swayL { from { rotate: -3.2deg; } to { rotate: 3.2deg; } }
+  @keyframes glowL { from { opacity: .55; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { #mid .sc, #mid .lantern i, #bulbs i::before, #bulbs i::after { animation: none; } #bulbs i::before { opacity: 0; } }
+  #bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 38%, rgba(10, 5, 3, .5) 100%); transition: background .8s; }
   body.frenzy #bg::after { background: radial-gradient(ellipse at 50% 42%, rgba(255, 140, 20, .12) 20%, rgba(70, 10, 0, .6) 100%); }
   canvas.layer { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   #stain { z-index: 1; }
@@ -90,12 +150,7 @@
   .infopanel .fine, .infopanel p.legal { font-size: 11.5px; color: var(--ink-soft); }
   .infopanel table { border-collapse: collapse; width: 100%; font-size: 13px; }
   .infopanel td, .infopanel th { padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, .08); text-align: left; }
-  .paytable { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .paytable .pt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 12px; background: rgba(255, 255, 255, .05); font-family: var(--disp); }
-  .paytable canvas { width: 56px; height: 56px; flex: none; }
-  .paytable .pv { font-size: 13px; line-height: 1.5; } .paytable .pv b { color: var(--gold); }
-  .linesvg { display: flex; flex-wrap: wrap; gap: 8px; }
-  .linesvg svg { width: 52px; height: 52px; background: rgba(255, 255, 255, .05); border-radius: 8px; }
+  /* (the game information panel's own look - paytable, lines, tables, Close - is in info.css, scoped to #infoWrap) */
   .infoclose, .shopbtn {
     display: inline-block; margin-top: 8px; padding: 12px 26px; cursor: pointer; border: 3px solid #000; border-radius: 14px;
     font-family: var(--disp); font-weight: 700; font-size: 16px; letter-spacing: .1em; text-transform: uppercase; color: #15131a; background: var(--hud-on);
@@ -119,24 +174,136 @@
   .winpop { position: fixed; z-index: 21; pointer-events: none; font-weight: 700; color: #fff; -webkit-text-stroke: 2px #000; paint-order: stroke fill; }
 
   /* ---------- loading ---------- */
-  .intro { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh;
-           background: radial-gradient(ellipse at 50% 40%, #3a1d10, #0d0705 75%); transition: opacity .5s; padding: 4vh 6vw; }
+  /* ---------- the opening (owner, 2026-11-18: as zeqpz/orleans) ----------
+     1. The studio ident (runIntro, game.js): the plain black-and-white SMUKIEZ wordmark cut into its letters
+        (assets/intro_letters, from orleans): one after another they drop out of the dark and land with a squash
+        and a bounce, the swash sweeps in under them, the glow comes up and the TM pops on; then it
+        holds while the loading bar at the foot fills. Faint film grain and a vignette over all of it.
+     2. The features screen (runFeatures): the Juice Dojo title over three ninja plates (tools/gen_scene.py,
+        pack_features.py) that explain the game - dealt out from a stack, drifting, tipping toward the mouse -
+        and CLICK TO PLAY under them. The wall and its lanterns stay behind; the game waits, faded out. */
+  .intro { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; padding: 6vh 8vw; text-align: center; transition: opacity .6s ease;
+           --iw: min(88vw, 1080px, 110vh); --plain: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; }
   .intro.gone { opacity: 0; pointer-events: none; }
-  .intro img { width: min(70vw, 560px); filter: drop-shadow(0 10px 20px rgba(0, 0, 0, .6)); }
-  .introbar { width: min(60vw, 420px); height: 10px; border-radius: 99px; background: rgba(255, 255, 255, .1); border: 2px solid #000; overflow: hidden; }
-  .introfill { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffcf3a, #ff6a12); transition: width .2s; }
-  .intromsg { max-width: 760px; font-family: var(--read); font-size: 11px; line-height: 1.5; color: rgba(255, 255, 255, .55); text-align: center; }
-  .introplay { display: none; padding: 14px 40px; border: 3px solid #000; border-radius: 16px; font-weight: 700; font-size: 20px; letter-spacing: .12em; text-transform: uppercase;
-               background: linear-gradient(#ffe27a, #ffb21f 55%, #ff7a12); color: #2a1204; cursor: pointer; box-shadow: 0 6px 0 #7a3306; }
-  .intro.ready .introplay { display: block; }
-  .intro.ready .introbar { display: none; }
+  .intro::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+                   background: radial-gradient(ellipse at 50% 46%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, .7) 100%); }
+  .intrograin { position: absolute; inset: -8%; pointer-events: none; z-index: 3; opacity: 0; background: center / 160px 160px repeat; }
+  .intro.go .intrograin { opacity: .07; animation: introGrain .42s steps(4) infinite; }
+  @keyframes introGrain { 0% { transform: translate(0, 0); } 25% { transform: translate(-3%, 2%); } 50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); } 100% { transform: translate(1%, 3%); } }
+  .introstage { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; width: 100%; height: 44vh; margin-top: -6vh; }
+  .introword { position: relative; width: var(--iw); aspect-ratio: 2736 / 1160; }
+  .introword > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; user-select: none; }
+  .introword .iwglow { opacity: 0; }
+  .introword .iwl { position: absolute; display: block; transform-origin: 50% 100%; opacity: 0; will-change: transform; }
+  .introword .iwl.flat { opacity: 1; }
+  .intro.go .introword .iwglow.up { animation: introGlow 1.2s ease-out both, introGlowBreathe 3.2s ease-in-out 1.2s infinite alternate; }
+  @keyframes introGlow { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: .55; } }
+  @keyframes introGlowBreathe { from { opacity: .55; } to { opacity: .78; } }
+  .introflash { position: absolute; left: 50%; top: 50%; width: min(90vw, 1100px); height: 46vh; translate: -50% -50%; opacity: 0; pointer-events: none;
+                background: radial-gradient(ellipse at center, rgba(255, 255, 255, .5) 0%, rgba(255, 255, 255, .12) 34%, rgba(255, 255, 255, 0) 66%); }
+  .introflash.on { animation: introFlash .9s cubic-bezier(.2, .7, .3, 1) both; }
+  @keyframes introFlash { 0% { opacity: 0; transform: scale(.6); } 18% { opacity: 1; } 100% { opacity: 0; transform: scale(1.3); } }
+  .introfoot { position: absolute; left: 0; right: 0; bottom: calc(5vh + env(safe-area-inset-bottom, 0px)); z-index: 1;
+               display: flex; flex-direction: column; align-items: center; gap: 2vh; padding: 0 6vw; opacity: 0; }
+  .intro.go .introfoot { animation: introFootIn .9s ease .9s both; }
+  @keyframes introFootIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .introbar { position: relative; width: min(420px, 62vw); height: 2px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, .14); }
+  .introfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, .9); transition: width .3s ease-out; }
+  .intro.out .introstage { animation: introExit .62s cubic-bezier(.5, 0, .8, .4) both; }
+  .intro.out .introfoot { animation: introFootOut .4s ease both; }
+  @keyframes introExit { from { opacity: 1; transform: none; filter: blur(0); } to { opacity: 0; transform: scale(1.14); filter: blur(6px); } }
+  @keyframes introFootOut { from { opacity: 1; } to { opacity: 0; } }
+  .intro.static .introword .iwl { opacity: 1; }
+  .intro.static .introword .iwglow { opacity: .55; }
+  .intro.static .introfoot { opacity: 1; }
+
+  /* the features screen */
+  body.features-fade #app, body.features-fade #fx, body.features-fade #fsCard { transition: opacity .7s ease; }
+  body.features-up #app, body.features-up #fx, body.features-up #fsCard { opacity: 0; }
+  .features { position: fixed; inset: 0; z-index: 58; overflow-x: hidden; overflow-y: auto;
+              display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 2.4vh;
+              padding: 4vh 4vw; cursor: pointer; user-select: none; opacity: 0; transition: opacity .6s ease;
+              background: radial-gradient(ellipse at 50% 48%, rgba(14, 6, 3, .25) 30%, rgba(14, 6, 3, .7) 100%); }
+  .features.up { opacity: 1; }
+  .features.gone { opacity: 0; pointer-events: none; }
+  .features > * { zoom: var(--ffit, 1); }
+  .fboxes { display: flex; gap: 2.4vw; align-items: stretch; justify-content: center; flex-wrap: wrap; width: 100%; }
+  .fbox { position: relative; width: clamp(150px, 22vw, 300px); aspect-ratio: 461 / 760; flex: none; container-type: inline-size;
+          background: url("assets/features/plate.webp") center / 100% 100% no-repeat;
+          filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .65));
+          transition: scale .25s cubic-bezier(.2, .9, .3, 1.3), filter .25s ease;
+          animation: fdrift 4.6s ease-in-out infinite;
+          --mx: 0; --my: 0; --glare: 0;
+          transform: perspective(900px) rotateX(calc(var(--my) * -24deg)) rotateY(calc(var(--mx) * 24deg)); }
+  .fbox:nth-child(2) { animation-delay: -1.5s; }
+  .fbox:nth-child(3) { animation-delay: -3s; }
+  .fbox:hover { scale: 1.08; z-index: 2; animation-play-state: paused;
+                filter: drop-shadow(calc(var(--mx) * -22px) calc(16px - var(--my) * 14px) 26px rgba(0, 0, 0, .75)) drop-shadow(0 0 22px rgba(255, 70, 40, .45)); }
+  @keyframes fdrift { 0%, 100% { translate: 0 0; rotate: -1.2deg; } 50% { translate: 0 -12px; rotate: 1.2deg; } }
+  .fbox::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+                 background: radial-gradient(circle at calc(50% + var(--mx) * 100%) calc(50% + var(--my) * 100%), rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .08) 26%, rgba(255, 255, 255, 0) 56%);
+                 -webkit-mask: url("assets/features/plate.webp") center / 100% 100% no-repeat; mask: url("assets/features/plate.webp") center / 100% 100% no-repeat;
+                 mix-blend-mode: screen; opacity: var(--glare); }
+  /* inside the dark panel (measured by pack_features.py: 12% / 13% at the sides, 16% under the cord, 8% at the foot) */
+  .fbox .fin { position: absolute; left: 16%; right: 16%; top: 19%; bottom: 11%; overflow: hidden;
+               display: flex; flex-direction: column; align-items: center; justify-content: flex-start; text-align: center;
+               translate: calc(var(--mx) * 10px) calc(var(--my) * 8px); }
+  .fbox .ficon { position: relative; width: 70%; aspect-ratio: 1; flex: none; display: flex; align-items: center; justify-content: center;
+                 translate: calc(var(--mx) * 6px) calc(var(--my) * 4px); }
+  .fbox .ficon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .6)); }
+  .fbox h3 { margin: 2cqw 0 2.5cqw; font-size: 8.6cqw; line-height: 1.05; font-weight: 400; }
+  .fbox p { margin: 0; font-family: "Fredoka", var(--read); font-weight: 500; font-size: 4.6cqw; line-height: 1.42; letter-spacing: .01em;
+            color: #fff; -webkit-text-stroke: .7cqw #000; paint-order: stroke fill; text-shadow: 0 .4cqw 0 rgba(0, 0, 0, .55); }
+  .fbox p b { font-family: "Fredoka", var(--disp); font-weight: 700; color: var(--gold); font-size: 1.08em; letter-spacing: .06em; }
+  .features .ftitle { flex: none; display: block; height: clamp(80px, 24vh, 280px); width: auto; max-width: 84vw; object-fit: contain;
+                      margin-bottom: -.6vh; pointer-events: none; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .6)); opacity: 0; }
+  .features.up .ftitle { animation: ftitleIn .8s cubic-bezier(.2, .9, .3, 1.25) .12s both; }
+  @keyframes ftitleIn { 0% { opacity: 0; transform: translateY(-3vh) scale(.62) rotate(-3deg); } 60% { opacity: 1; transform: translateY(0) scale(1.05) rotate(.6deg); } 100% { opacity: 1; transform: none; } }
+  @media (orientation: landscape) { .fbox { width: min(clamp(150px, 22vw, 300px), calc((100vh - 24vh - 15vh - 48px) * 461 / 760)); } }
+  @media (orientation: portrait) { .fbox { width: clamp(150px, 40vw, 300px); } .features .ftitle { height: auto; width: min(80vw, 560px); max-width: none; } }
+  @container (max-width: 200px) {
+    .fbox .fin { justify-content: center; }
+    .fbox p { display: none; }
+    .fbox .ficon { width: 86%; }
+    .fbox h3 { font-size: 11cqw; margin-top: 4cqw; }
+  }
+  .features .fcont { flex: none; margin-top: .6vh; text-align: center; font-family: var(--disp); font-weight: 700; font-size: clamp(16px, 2.6vh, 24px);
+                     letter-spacing: .14em; text-transform: uppercase; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, .8); animation: fcontPulse 1.5s ease-in-out infinite; }
+  @keyframes fcontPulse { 0%, 100% { opacity: .62; } 50% { opacity: 1; } }
+  .features .fcont .fhit { display: inline-block; padding: .8em 1.6em; --mx: 0; --my: 0; --glare: 0; }
+  .features .fcont .ftxt { display: inline-block;
+    transform: perspective(600px) rotateX(calc(var(--my) * -36deg)) rotateY(calc(var(--mx) * 32deg)) scale(calc(1 + var(--glare) * .1));
+    text-shadow: calc(var(--mx) * -2px) calc(1px - var(--my) * 2px) 0 #3a2418, calc(var(--mx) * -4px) calc(2px - var(--my) * 4px) 0 #24150c,
+                 calc(var(--mx) * -6px) calc(3px - var(--my) * 6px) 0 #100804, 0 0 calc(var(--glare) * 14px) rgba(255, 90, 50, .95), 0 0 calc(var(--glare) * 30px) rgba(255, 90, 50, .55); }
+  .features .fcont:has(.fhit:hover) { animation-play-state: paused; }
+  @media (max-height: 520px) {
+    .features { padding: 2.5vh 3vw; gap: 1.5vh; overflow: hidden; justify-content: center; }
+    .fboxes { flex-wrap: nowrap; gap: 1.8vw; }
+    .fbox { width: min(30vw, calc((100vh - 15vh - 44px - 21vh) * 461 / 760)); }
+    .features .ftitle { height: 19vh; margin-bottom: 0; }
+    .features .fcont { font-size: clamp(11px, 4.2vh, 20px); }
+    .features .fcont .fhit { padding: .35em 1.2em; }
+    .intro { padding: 3vh 6vw; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fbox, .features .fcont, .features .ftitle { animation: none !important; }
+    .features.up .ftitle { opacity: 1; }
+    .fbox, .features .fcont .ftxt { transform: none !important; }
+    .fbox::after { display: none; }
+    .intro, .introfill, .features, body.features-fade #app { transition: none !important; }
+  }
   body.replay .betstep, body.replay .spinwrap, body.replay #bonusBtn, body.replay #autoBtn { visibility: hidden; }
 </style>
 <link rel="stylesheet" href="fn.css">
 <link rel="stylesheet" href="fx.css">
+<link rel="stylesheet" href="cine.css">
 </head>
 <body>
-<div id="bg"></div>
+<div id="bg"><div id="bulbs" aria-hidden="true"></div></div>
+<div id="mid" aria-hidden="true">
+  <span class="sc lantern l"><i></i><img src="assets/scene/lantern2.webp" alt=""></span><span class="sc lantern r"><i></i><img src="assets/scene/lantern2.webp" alt=""></span>
+</div>
 <canvas id="stain" class="layer"></canvas>
 <div id="board" aria-hidden="true"></div>
 <!-- the frenzy multiplier, painted on the wall in white beside the board (no plate): under the fruit -->
@@ -144,6 +311,22 @@
   <div class="wcol right">
     <div class="wlbl"><span class="fnt white"><span class="fo">Multi</span><span class="ff" aria-hidden="true">Multi</span><span class="fs" aria-hidden="true">Multi</span></span></div>
     <div class="wnum" id="fsMult"></div>
+  </div>
+</div>
+<!-- the meters on the wall (cine.css, game.js METERS): what the math already does, made visible as it happens.
+     Fruit Frenzy only: the wave track to the Gold Melon and the bomb gauge (this wave's real bomb chance, which climbs
+     wave by wave and frost grapes knock back). Under the fruit, so the juice flies over them. (The base game's star
+     collector and combo ladder were taken off at the owner's word, 2026-12-03.) -->
+<div id="meters" aria-hidden="true">
+  <div class="mcol l">
+    <div class="meter wave" id="mWave">
+      <div class="mlbl"><span data-t="Wave">Wave</span> <b id="mWaveN">1</b><small>/50</small></div>
+      <div class="mtrack"><i class="mfill"></i><i class="mmelon"></i></div>
+    </div>
+    <div class="meter heat" id="mHeat">
+      <div class="mlbl"><span data-t="Bomb chance">Bomb chance</span> <b id="mHeatP">3.5%</b></div>
+      <div class="mgauge"><i class="mhot"></i><i class="mcover"></i><i class="mbomb"></i></div>
+    </div>
   </div>
 </div>
 <canvas id="fx" class="layer"></canvas>
@@ -157,31 +340,32 @@
 
 <div id="app">
 <div class="bottom">
-  <!-- The HUD (v3, 2026-11-03), as the owner's reference: one silhouette - the bar with its
-       pointed left end and the spin hexagon over its right end - with menu and sound stacked on
-       the left and Rapid and Auto stacked on the right. The shapes are vector, drawn by
-       buildHud(); the Bonus button sits apart in the corner. -->
+  <!-- The HUD (v4, 2026-12-04, Shark Drift's bottom HUD restyled for the dojo): the bar with its pointed left
+       end, the spin hexagon standing proud of its right end, menu and sound stacked on the left and Rapid and Auto
+       stacked on the right - each its own shape of shaded see-through glass (.hudglass, .spinglass and the tabs'
+       .tabglass, drawn and placed by buildHud() in hud.js); the Bonus button sits apart in the corner. -->
   <div class="hud">
     <button class="buy bonusbtn" id="bonusBtn"><i class="bglow" aria-hidden="true"></i><canvas class="bfx" aria-hidden="true"></canvas><span class="bword"><span class="fnt gold shine"><span class="fo">Bonus</span><span class="ff" aria-hidden="true">Bonus</span><span class="fs" aria-hidden="true">Bonus</span></span></span></button>
-    <div class="hudframe" style="--hud-fw: 1030.39; --hud-fh: 136;">
-      <svg class="hudshape" aria-hidden="true" focusable="false" viewBox="0 0 1030.39 136"><path d="M85.81 76A16 16 0 0 1 85.81 60L107.18 23A10 10 0 0 1 115.84 18L824.31 18A10 10 0 0 0 832.95 13.02L834.73 9.97A12 12 0 0 1 845.1 4L905.27 4A12 12 0 0 1 915.66 9.99L945.15 60.99A14 14 0 0 1 945.15 75.01L915.66 126.01A12 12 0 0 1 905.27 132L845.1 132A12 12 0 0 1 834.73 126.03L832.95 122.98A10 10 0 0 0 824.31 118L115.84 118A10 10 0 0 1 107.18 113Z"></path></svg>
-      <button class="hudbtn menu" id="menuBtn" aria-label="Game information" style="left: 0.3882%; top: 2.9412%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="4 4 107.22 61"><path d="M36.33 9A10 10 0 0 1 44.99 4L93.9 4A10 10 0 0 1 102.56 19L78.89 60A10 10 0 0 1 70.23 65L21.32 65A10 10 0 0 1 12.66 50Z"></path></svg>Info</button>
-      <button class="hudbtn audio" id="audioBtn" aria-label="Sound and music volume" aria-expanded="false" style="left: 0.3882%; top: 52.2059%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="4 71 107.22 61"><path d="M12.66 86A10 10 0 0 1 21.32 71L70.23 71A10 10 0 0 1 78.89 76L102.56 117A10 10 0 0 1 93.9 132L44.99 132A10 10 0 0 1 36.33 127Z"></path></svg>Audio</button>
-      <div class="hudbar" style="left: 10.8758%; top: 13.2353%; width: 65.5219%; height: 73.5294%;">
-        <div class="hudstat stat"><span class="lbl" id="balanceLbl">Balance<span class="cur">USD</span></span><span class="val long" id="balance">$1,000,000.00</span></div>
-        <div class="hudstat stat win zero" id="winStat"><span class="lbl">Win</span><span class="val" id="roundWin">$0.00</span></div>
+    <div class="hudframe">
+      <svg class="hudglass" aria-hidden="true" focusable="false"></svg>
+      <svg class="spinglass" aria-hidden="true" focusable="false"></svg>
+      <button class="hudbtn menu" id="menuBtn" aria-label="Game information">Info</button>
+      <button class="hudbtn audio" id="audioBtn" aria-label="Sound and music volume" aria-expanded="false">Audio</button>
+      <div class="hudbar">
+        <div class="hudstat stat"><span class="lbl" id="balanceLbl">Balance<span class="cur">USD</span></span><span class="val long" id="balance">0.00</span></div>
+        <div class="hudstat stat win zero" id="winStat"><span class="lbl">Win</span><span class="val" id="roundWin">0.00</span></div>
         <div class="chip stat juris" id="jurisBox" hidden=""><span class="val" id="jurisVal"></span></div>
         <div class="hudbet">
-          <div class="hudstat stat bet"><span class="lbl">Bet</span><span class="val" id="betVal">$1.00</span></div>
+          <div class="hudstat stat bet"><span class="lbl">Bet</span><span class="val" id="betVal">1.00</span></div>
           <div class="betstep">
             <button id="betUp" aria-label="Raise bet">+</button>
             <button id="betDown" aria-label="Lower bet">−</button>
           </div>
         </div>
       </div>
-      <span class="spinwrap" style="left: 77.7564%; top: 2.9412%; width: 14.3635%; height: 94.1176%;"><button class="spin spinbtn" id="spinBtn">Spin</button></span>
-      <button class="sidebtn rapid" id="rapidBtn" type="button" aria-pressed="false" aria-label="Rapid spins" title="Rapid spins" style="left: 89.2062%; top: 2.9412%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="919.17 4 107.22 61"><path d="M927.83 19A10 10 0 0 1 936.49 4L985.4 4A10 10 0 0 1 994.06 9L1017.73 50A10 10 0 0 1 1009.07 65L960.17 65A10 10 0 0 1 951.51 60Z"></path></svg>Rapid</button>
-      <button class="sidebtn auto" id="autoBtn" aria-label="Auto play" title="Auto play" style="left: 89.2062%; top: 52.2059%; width: 10.4056%; height: 44.8529%;"><svg class="tabshape" aria-hidden="true" focusable="false" viewBox="919.17 71 107.22 61"><path d="M951.51 76A10 10 0 0 1 960.17 71L1009.07 71A10 10 0 0 1 1017.73 86L994.06 127A10 10 0 0 1 985.4 132L936.49 132A10 10 0 0 1 927.83 117Z"></path></svg><span id="autoN" hidden=""></span></button>
+      <span class="spinwrap"><button class="spin spinbtn" id="spinBtn">Spin</button></span>
+      <button class="sidebtn rapid" id="rapidBtn" type="button" aria-pressed="false" aria-label="Rapid spins" title="Rapid spins">Rapid</button>
+      <button class="sidebtn auto" id="autoBtn" aria-label="Auto play" title="Auto play"><span id="autoN" hidden=""></span></button>
     </div>
   </div>
 
@@ -262,14 +446,18 @@
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 
 <div class="intro" id="intro">
-  <img src="assets/logo.webp" alt="Juice Dojo" draggable="false">
-  <div class="introbar"><i class="introfill" id="introFill"></i></div>
-  <button class="introplay" id="introPlay">Play</button>
-  <p class="intromsg">Malfunction voids all wins and plays. A consistent internet connection is required. In the event of a
-  disconnection, reload the game to finish any uncompleted rounds. The expected return is calculated over many plays. The
-  game display is not representative of any physical device and is for illustrative purposes only. Winnings are settled
-  according to the amount received from the Remote Game Server and not from events within the web browser.
-  TM and &copy; 2026 Engine.</p>
+  <!-- the studio ident (runIntro): SMUKIEZ dropping in letter by letter, the loading bar.
+       (Engine review 2026-12-03: no copyright line and no disclaimer here - the disclaimer is in the game information) -->
+  <div class="introstage">
+    <i class="introflash" aria-hidden="true"></i>
+    <div class="introword" id="introWord" role="img" aria-label="Smukiez">
+      <img class="iwglow" src="assets/intro_letters/glow.webp" alt="" draggable="false">
+    </div>
+  </div>
+  <div class="introfoot">
+    <div class="introbar"><i class="introfill" id="introFill"></i></div>
+  </div>
+  <i class="intrograin" aria-hidden="true"></i>
 </div>
 
 <script src="rgs.js"></script>

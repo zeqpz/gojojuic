@@ -1,0 +1,110 @@
+/* Juice Dojo - the cinematic pass (2026-12-03; Engine raters: "low quality assets", "poor animations", "limited
+   gameplay depth"). The FX themselves are drawn on the one fx canvas (game.js, fxkit.js); here are the meters on the
+   wall, the win screen's rays and frenzy summary, and the phone tier's rules. */
+
+/* ---------------------------------------------------------------- the meters on the wall */
+/* The frenzy's wave track and bomb gauge take the left side column the frenzy counter uses (layout() in game.js sets
+   --wl / --wcw / --wtop): on a wide screen beside the board, on a narrow one in the top corner, shrunk or put aside
+   by fitMeters() when the board leaves no room above it. The right column is the frenzy's Multi (#fsCard). */
+#meters { position: fixed; inset: 0; z-index: 2; pointer-events: none; transition: opacity .6s ease; }
+body.features-up #meters, body:has(> .totalwin) #meters { opacity: 0; }
+#meters .mcol { position: absolute; top: var(--wtop, 30%); width: var(--wcw, 240px); display: flex; flex-direction: column; gap: 1.6vh; }
+#meters .mcol.l { left: var(--wl, 2vw); transform-origin: 0 0; }
+#meters .mcol.mhide { display: none; }
+html.narrow #meters .mcol { gap: 5px; }
+/* a lacquer plaque with a gold rim, the casino hall's own colours */
+#meters .meter {
+  position: relative; padding: 1vh .9vw 1.1vh; border-radius: 14px; text-align: center;
+  background: linear-gradient(170deg, rgba(64, 18, 8, .86), rgba(26, 7, 3, .9) 60%);
+  border: 2px solid rgba(255, 196, 90, .62);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 170, .28), inset 0 -2px 0 rgba(0, 0, 0, .35), 0 6px 14px rgba(0, 0, 0, .45);
+}
+html.narrow #meters .meter { padding: 4px 5px 5px; border-radius: 10px; border-width: 1.5px; }
+#meters .mlbl {
+  font-family: "Fredoka", sans-serif; font-weight: 700; font-size: clamp(12px, 1.9vh, 19px); line-height: 1.1;
+  letter-spacing: .12em; text-transform: uppercase; color: #ffd36a; white-space: nowrap;
+  -webkit-text-stroke: 3px #2a0e04; paint-order: stroke fill;
+}
+#meters .mlbl b { color: #fff; font-size: 1.22em; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+#meters .mlbl small { color: #ffd36a; font-size: .9em; letter-spacing: .02em; }
+#meters .msub { margin-top: .5vh; font-family: "Fredoka", sans-serif; font-weight: 600; font-size: clamp(10px, 1.45vh, 14px); letter-spacing: .08em;
+                text-transform: uppercase; color: #f3e6cf; -webkit-text-stroke: 2.5px #2a0e04; paint-order: stroke fill; white-space: nowrap; }
+#meters .msub b { color: #ffd36a; }
+html.narrow #meters .mlbl { font-size: 11px; letter-spacing: .08em; -webkit-text-stroke-width: 2.5px; }
+html.narrow #meters .msub { font-size: 9.5px; margin-top: 2px; letter-spacing: .04em; }
+
+/* the wave track: wave n of 50, a gold rail filling towards the Gold Melon at its end */
+#meters .mtrack, #meters .mgauge { position: relative; height: clamp(9px, 1.5vh, 15px); margin: .9vh 1.6vw .3vh .2vw; border-radius: 99px;
+  background: linear-gradient(rgba(0, 0, 0, .6), rgba(40, 14, 4, .7)); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .7), 0 1px 0 rgba(255, 220, 150, .2); }
+html.narrow #meters .mtrack, html.narrow #meters .mgauge { height: 8px; margin: 4px 18px 2px 2px; }
+#meters .mfill { position: absolute; inset: 1px; border-radius: 99px; transform-origin: 0 50%; transform: scaleX(var(--p, .02));
+  transition: transform .6s cubic-bezier(.3, 1.3, .4, 1);
+  background: linear-gradient(#fff3b8, #ffcf3a 40%, #e88a0c 100%); }
+#meters .mmelon, #meters .mbomb { position: absolute; right: -2.2vw; top: 50%; width: clamp(26px, 4.4vh, 44px); aspect-ratio: 1; translate: 0 -50%;
+  background: url("assets/meters/melon.webp") center / contain no-repeat; }
+#meters .mbomb { background-image: url("assets/meters/bomb.webp"); }
+html.narrow #meters .mmelon, html.narrow #meters .mbomb { right: -20px; width: 24px; }
+/* the bomb gauge: the heat colours sit still and a cover slides back off them as the chance climbs (to its 20% cap) */
+#meters .mhot { position: absolute; inset: 1px; border-radius: 99px;
+  background: linear-gradient(90deg, #ffe066 0%, #ffae2a 35%, #ff5a1a 70%, #d4140c 100%); }
+#meters .mcover { position: absolute; inset: 0; border-radius: 99px; transform-origin: 100% 50%; transform: scaleX(var(--c, .82));
+  transition: transform .6s cubic-bezier(.3, 1.2, .4, 1); background: linear-gradient(rgba(20, 6, 2, .96), rgba(36, 12, 4, .96)); }
+#meters .heat.hot { border-color: #ff6a3a; }
+#meters .heat.hot .mlbl b { color: #ffb08a; }
+#meters .heat.tick .mbomb { animation: mthrob .32s cubic-bezier(.2, 1.6, .3, 1); }
+/* frost grapes: the gauge ices over and the chance drops back */
+#meters .heat.cool { border-color: #bfeaff; }
+#meters .heat.cool .mhot { background: linear-gradient(90deg, #ffffff, #bfeaff 40%, #59b8ff); }
+#meters .heat.cool .mlbl b { color: #d8f4ff; }
+#meters .meter.bump { animation: mbump .45s cubic-bezier(.2, 1.4, .3, 1); }
+
+/* the frenzy's only */
+#meters .wave, #meters .heat { display: none; }
+body.frenzy #meters .wave, body.frenzy #meters .heat { display: block; }
+
+@keyframes mbump { 0% { transform: scale(1); } 35% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes mthrob { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { #meters *, #meters *::before, #meters *::after { animation: none !important; transition: none !important; } }
+
+/* ---------------------------------------------------------------- the win screen */
+/* light turning slowly behind the figure, hotter each tier (--lvl); the frenzy's summary under the figure */
+.totalwin .twrays { position: absolute; left: var(--cx, 50%); top: var(--cy, 50%); width: min(150vmax, 1900px); aspect-ratio: 1; translate: -50% -50%;
+  pointer-events: none; opacity: 0; transition: opacity .6s ease .15s;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 210, 110, .17) 0deg 7deg, rgba(255, 210, 110, 0) 7deg 18deg);
+  -webkit-mask: radial-gradient(circle, #000 0, rgba(0, 0, 0, .7) 22%, transparent 62%); mask: radial-gradient(circle, #000 0, rgba(0, 0, 0, .7) 22%, transparent 62%);
+  animation: twspin 38s linear infinite; }
+.totalwin.up .twrays { opacity: 1; }
+.totalwin.lvl1 .twrays { background: repeating-conic-gradient(from 0deg, rgba(255, 120, 170, .2) 0deg 7deg, rgba(255, 120, 170, 0) 7deg 18deg); animation-duration: 26s; }
+.totalwin.lvl2 .twrays { background: repeating-conic-gradient(from 0deg, rgba(190, 150, 255, .24) 0deg 7deg, rgba(190, 150, 255, 0) 7deg 18deg); animation-duration: 18s; }
+@keyframes twspin { to { rotate: 360deg; } }
+.totalwin .twsum { margin-top: 1.8vh; display: flex; gap: 2.2vw; white-space: nowrap;
+  font-family: "Fredoka", sans-serif; font-weight: 700; font-size: clamp(12px, 2.1vh, 20px); letter-spacing: .1em; text-transform: uppercase;
+  color: #f6ead2; -webkit-text-stroke: 3px #2a0e04; paint-order: stroke fill; opacity: 0; transition: opacity .5s ease .9s; }
+.totalwin .twsum b { color: #ffd36a; font-size: 1.15em; }
+.totalwin.done .twsum { opacity: 1; transition-delay: .3s; }
+html.narrow .totalwin .twsum { gap: 12px; font-size: 11px; letter-spacing: .06em; }
+@media (prefers-reduced-motion: reduce) { .totalwin .twrays { animation: none; } }
+
+/* ---------------------------------------------------------------- the phone tier (html.mob, set in index.html) */
+/* No filters, backdrop blurs or blend modes anywhere: on iOS each is a software-painted or blended layer. */
+html.mob *, html.mob *::before, html.mob *::after { filter: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; mix-blend-mode: normal !important; }
+/* The scenery and the full-screen layers are absolute, not fixed (WebKit composites a fixed element on its own; the page
+   never scrolls, so it is the same place), and nothing the size of the screen animates at idle. */
+html.mob #bg, html.mob #mid, html.mob canvas.layer, html.mob #edgefx, html.mob #frost, html.mob #flash, html.mob #meters, html.mob #fsCard.wallfs { position: absolute; }
+html.mob #bg::before { display: none; }                       /* the light shafts (a blended, drifting layer 150% wide) */
+html.mob #bulbs { display: none; }                            /* the painted marquee bulbs stay lit, still */
+html.mob #mid .sc, html.mob #mid .lantern i { animation: none; will-change: auto; }
+html.mob body.frenzy #edgefx { animation: none; opacity: .8; }
+html.mob #stain { opacity: .72; }                             /* (no multiply: the stains sit on the wood a little thinner) */
+/* the Bonus button, the lettering's sheen, the opening screens, the win screen and the bonus intro: still */
+html.mob .bonusbtn, html.mob .bonusbtn *, html.mob .bonusbtn::before, html.mob .bonusbtn::after { animation: none !important; }
+html.mob .bonusbtn .bfx { display: none !important; }
+html.mob .fnt.shine .fs { animation: none; opacity: 0; }
+html.mob .intro.go .intrograin { animation: none; }
+html.mob .fbox, html.mob .features .fcont { animation: none !important; transform: none !important; }
+html.mob .fbox::after { display: none; }
+html.mob .totalwin .twrays, html.mob .totalwin .twhead.tier::before, html.mob .totalwin .twhead.tier::after,
+html.mob .totalwin .twamount::before, html.mob .totalwin .twamount::after { animation: none !important; }
+html.mob .bonusintro .bnum::before, html.mob .bonusintro .bnum::after, html.mob .bonusintro .brays { animation: none !important; }
+html.mob .bonusintro .bcont, html.mob .totalwin .twcont { animation: none !important; }
+html.mob #meters .heat.tick .mbomb { animation: none; }

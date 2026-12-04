@@ -258,3 +258,224 @@ button:disabled { opacity: 0.45; cursor: default; }
 .bonusbtn:disabled .bshine, .bonusbtn:disabled .bfx { display: none; }
 @media (prefers-reduced-motion: reduce) { .bonusbtn::after, .bonusbtn .bshine { animation: none; } }
 .bonusbtn { width: calc(190px * var(--hs, 1)); height: calc(96px * var(--hs, 1)); }
+
+/* ---- the three HUD figures (owner, 2026-11-18): Balance / Win / Bet get three equal columns that never move, and
+   the three amounts always share one size - --valk, set by fitHud() in game.js, shrinks all three together just
+   enough that the longest amount fits inside its own column. The labels above them keep their size. ---- */
+.hudbar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hudbar > .hudstat:first-child, .hudbar > .hudbet, .hudstat.win { justify-self: stretch; min-width: 0; }
+.hudstat.win { padding: 0 calc(14px * var(--hs, 1)); }
+.hudbet { min-width: 0; }
+.hudbet .hudstat.bet { flex: 1 1 0; min-width: 0; }
+.betstep { flex: none; }
+.hudstat .val, #balance, #betVal, #balance.long, #betVal.long, #balance.vlong, #betVal.vlong, #roundWin {
+  display: block; width: max-content; max-width: 100%; font-size: calc(34px * var(--hs, 1) * var(--valk, 1)); letter-spacing: 0.01em;
+}
+.hudbar > .chip.juris { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); white-space: nowrap; }
+
+/* ---- lag pass (owner, 2026-11-18): the Bonus button no longer animates a filter or a background position (both
+   repaint every frame). The lettering keeps one fixed glow; the pulse is a soft gradient behind it whose opacity
+   breathes, and the shine is a gradient sliding by transform inside the lettering's mask - compositor-only. ---- */
+.bonusbtn::after { animation: none; filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .5)) drop-shadow(0 0 7px rgba(255, 195, 65, .55)); }
+.bonusbtn::before {
+  display: block !important; content: ""; position: absolute; inset: -8% -4%; z-index: 0; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255, 205, 80, .6), rgba(255, 170, 40, .2) 60%, rgba(255, 150, 30, 0)) !important;
+  border: 0 !important; border-image: none !important; box-shadow: none !important; filter: none !important;
+  -webkit-mask: none !important; mask: none !important; transform: none; opacity: .25; will-change: opacity;
+  animation: bglowp 2.4s ease-in-out infinite !important;
+}
+@keyframes bglowp { 50% { opacity: 1; } }
+.bonusbtn:disabled::before { display: none !important; }
+.bonusbtn .bshine { background: none; animation: none; overflow: hidden; }
+.bonusbtn .bshine::before {
+  content: ""; position: absolute; inset: 0; will-change: transform;
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .9) 50%, transparent 60%);
+  transform: translateX(-120%); animation: bshine2 3.4s ease-in-out infinite;
+}
+@keyframes bshine2 { 0%, 55% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@media (prefers-reduced-motion: reduce) { .bonusbtn::before, .bonusbtn .bshine::before { animation: none !important; } }
+
+/* ==================================================================================================================
+   HUD v4 (2026-12-04, the owner: "make the HUD better, copy the bottom hud layout from the shark game"): zeqpz/
+   sharkdrift's bottom HUD - its layout and its glass - restyled for the dojo. Last in the sheet: the final word.
+   - Shapes (buildHud, hud.js): the bar with its pointed left end; the spin hexagon bigger, standing proud of the bar's
+     right end (it overhangs the tabs' band above and below) with an inset plate for depth; each tab its own shape.
+   - Glass: black / grey / white about half see-through, shaded from a light grey at the top to near black at the foot,
+     a thin light rim, a highlight inside the upper edge, a shadow inside the lower edge, a soft shadow outside - SVG
+     gradients, paths and a clip, no CSS filter. For the red-lacquer hall the grey is a touch warm and the rim and the
+     highlight a warm candle-white; what is lit (Rapid on, Auto running, the chosen auto count, START) is the dojo's
+     gold. The boxes (+ / -, the pop-ups, the auto counts) take the same paint from --glass.
+   - The readouts straight on the bar's glass, as Shark Drift's are now (its owner took the wells out: "get rid of these
+     boxes it overcomplicates the HUD"): the dojo's gold labels over white figures with a dark edge.
+   - Kept from Juice Dojo: its fonts, its gold, its glyphs (the orleans line icons and the spin arrows - drawn here the
+     way Shark Drift draws its icons: shaded, a dark edge, a shadow), the Bonus button, every id, class and behaviour.
+   - The phone tier (html.mob): no filter, backdrop, blend or idle animation anywhere in the HUD; hard shadows.
+   ================================================================================================================== */
+:root {
+  --hud-accent: #ffcf3a;      /* the dojo's gold (its WIN label): every label */
+  --hud-edge: #1c0c04;        /* the figures' and the icons' dark edge */
+  --lit-ink: #2a1404;         /* the ink on a lit (gold) key */
+  --rim-hi: #fff3dc;          /* the rim under the pointer, open, or with the keyboard on it */
+  --glass: linear-gradient(180deg, rgba(166, 159, 151, .5) 0%, rgba(52, 47, 43, .48) 46%, rgba(5, 4, 3, .64) 100%);
+  --glass-hi: linear-gradient(180deg, rgba(200, 192, 183, .58) 0%, rgba(78, 71, 65, .54) 46%, rgba(10, 8, 6, .66) 100%);
+  --glass-solid: linear-gradient(180deg, rgba(74, 68, 63, .94) 0%, rgba(29, 25, 22, .94) 46%, rgba(6, 4, 3, .95) 100%);
+  --glass-lit: linear-gradient(180deg, #fff6dc 0%, #ffd772 50%, #e0960f 100%);
+  --glass-rim: rgba(255, 231, 180, .44) rgba(255, 226, 166, .22) rgba(255, 220, 152, .12) rgba(255, 226, 166, .22);
+  --glass-in: inset 0 3px 6px -2px rgba(255, 241, 210, .14), inset 0 -10px 16px -8px rgba(0, 0, 0, .3);
+  --glass-drop: 0 0 0 1px rgba(0, 0, 0, .2), 0 5px 12px rgba(0, 0, 0, .22);
+  --k-menu: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M4 6.5h16M4 12h16M4 17.5h16' fill='none' stroke='%23000' stroke-width='6.20' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M4 6.5h16M4 12h16M4 17.5h16' fill='none' stroke='%231c0c04' stroke-width='5.00' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M4 6.5h16M4 12h16M4 17.5h16' fill='none' stroke='url%28%23g%29' stroke-width='2.80' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-sound: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='%23000' stroke='%23000' stroke-width='5.00' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.6 8.8a4.6 4.6 0 0 1 0 6.4M18.4 6a8.6 8.6 0 0 1 0 12' fill='none' stroke='%23000' stroke-width='5.60' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='%231c0c04' stroke='%231c0c04' stroke-width='3.80' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.6 8.8a4.6 4.6 0 0 1 0 6.4M18.4 6a8.6 8.6 0 0 1 0 12' fill='none' stroke='%231c0c04' stroke-width='4.40' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='url%28%23g%29' stroke='url%28%23g%29' stroke-width='1.60' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.6 8.8a4.6 4.6 0 0 1 0 6.4M18.4 6a8.6 8.6 0 0 1 0 12' fill='none' stroke='url%28%23g%29' stroke-width='2.20' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-mute: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='%23000' stroke='%23000' stroke-width='5.00' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.5 9.5l5 5M20.5 9.5l-5 5' fill='none' stroke='%23000' stroke-width='5.80' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='%231c0c04' stroke='%231c0c04' stroke-width='3.80' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.5 9.5l5 5M20.5 9.5l-5 5' fill='none' stroke='%231c0c04' stroke-width='4.60' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M3.5 9.2h3.6L12 5v14l-4.9-4.2H3.5z' fill='url%28%23g%29' stroke='url%28%23g%29' stroke-width='1.60' stroke-linecap='round' stroke-linejoin='round'/><path d='M15.5 9.5l5 5M20.5 9.5l-5 5' fill='none' stroke='url%28%23g%29' stroke-width='2.40' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-bolt: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M13.6 2.5 5 13.7h6.3L10.2 21.5l8.8-11.4h-6.4z' fill='%23000' stroke='%23000' stroke-width='4.80' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M13.6 2.5 5 13.7h6.3L10.2 21.5l8.8-11.4h-6.4z' fill='%231c0c04' stroke='%231c0c04' stroke-width='3.60' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M13.6 2.5 5 13.7h6.3L10.2 21.5l8.8-11.4h-6.4z' fill='url%28%23g%29' stroke='url%28%23g%29' stroke-width='1.40' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-play: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M7.5 4.8v14.4L19.6 12z' fill='%23000' stroke='%23000' stroke-width='5.60' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M7.5 4.8v14.4L19.6 12z' fill='%231c0c04' stroke='%231c0c04' stroke-width='4.40' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M7.5 4.8v14.4L19.6 12z' fill='url%28%23g%29' stroke='url%28%23g%29' stroke-width='2.20' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-stop: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><rect x='6' y='6' width='12' height='12' rx='2.6' fill='%23000' stroke='%23000' stroke-width='4.00' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><rect x='6' y='6' width='12' height='12' rx='2.6' fill='%231c0c04' stroke='%231c0c04' stroke-width='2.80' stroke-linecap='round' stroke-linejoin='round'/></g><rect x='6' y='6' width='12' height='12' rx='2.6' fill='url%28%23g%29' stroke='url%28%23g%29' stroke-width='0.60' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-plus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M12 5v14M5 12h14' fill='none' stroke='%23000' stroke-width='6.60' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M12 5v14M5 12h14' fill='none' stroke='%231c0c04' stroke-width='5.40' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M12 5v14M5 12h14' fill='none' stroke='url%28%23g%29' stroke-width='3.20' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-minus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.3' transform='translate%280 1.9%29'><path d='M5 12h14' fill='none' stroke='%23000' stroke-width='6.60' stroke-linecap='round' stroke-linejoin='round'/></g><g opacity='.62'><path d='M5 12h14' fill='none' stroke='%231c0c04' stroke-width='5.40' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M5 12h14' fill='none' stroke='url%28%23g%29' stroke-width='3.20' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-spin: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='3' x2='0' y2='21'><stop offset='.12' stop-color='%23fffaf0'/><stop offset='1' stop-color='%23d8c4a6'/></linearGradient></defs><g opacity='.62'><path d='M19.5 12.6A7.6 7.6 0 1 1 17.4 6.6' fill='none' stroke='%231c0c04' stroke-width='4.70' stroke-linecap='round' stroke-linejoin='round'/><path d='M18.4 2.6v4.6h-4.6' fill='none' stroke='%231c0c04' stroke-width='4.70' stroke-linecap='round' stroke-linejoin='round'/></g><path d='M19.5 12.6A7.6 7.6 0 1 1 17.4 6.6' fill='none' stroke='url%28%23g%29' stroke-width='2.50' stroke-linecap='round' stroke-linejoin='round'/><path d='M18.4 2.6v4.6h-4.6' fill='none' stroke='url%28%23g%29' stroke-width='2.50' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --k-spin-shadow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 26'><g opacity='.3' transform='translate%280 0%29'><path d='M19.5 12.6A7.6 7.6 0 1 1 17.4 6.6' fill='none' stroke='%23000' stroke-width='5.90' stroke-linecap='round' stroke-linejoin='round'/><path d='M18.4 2.6v4.6h-4.6' fill='none' stroke='%23000' stroke-width='5.90' stroke-linecap='round' stroke-linejoin='round'/></g></svg>");
+}
+html.mob {
+  --glass-in: inset 0 2px 0 rgba(255, 241, 210, .14), inset 0 -3px 0 rgba(0, 0, 0, .16);
+  --glass-drop: 0 0 0 1px rgba(0, 0, 0, .2), 0 3px 0 rgba(0, 0, 0, .14);
+}
+
+/* ---------- room for the hexagon: it stands 14 units proud of the band below, so the bar sits that much higher; the
+   padding above shrinks by as much, so the HUD's top - and the board laid out over it - stays where it was ---------- */
+.bottom { padding-top: max(0px, calc(22px - 14px * var(--hs, 1))); padding-bottom: calc(14px * var(--hs, 1) + 4px); }
+@media (max-width: 1100px) and (orientation: portrait) {
+  .bottom { padding-top: 10px; padding-bottom: max(calc(14px * var(--hs, 1) + 4px), calc(12vh / max(var(--fit, 1), .2))); }
+}
+@media (min-width: 761px) and (max-width: 1100px) and (orientation: portrait) {
+  .bottom { padding-bottom: max(calc(14px * var(--hs, 1) + 4px), calc(6vh / max(var(--fit, 1), .2))); }
+}
+
+/* ---------- the glass shapes (buildHud) ---------- */
+.hudframe .hudglass, .hudframe .spinglass, .hudframe .tabglass { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.hudframe .hudglass { z-index: 0; }
+.hudframe .spinglass { z-index: 1; transform-origin: var(--hex-ox, 86%) var(--hex-oy, 50%); transition: opacity .2s ease; }
+/* (the fallback colour after each url() is what shows if a browser cannot reach the gradient) */
+.hudframe .gsh { fill: #000; fill-opacity: .07; }
+.hudframe .ged { fill: none; stroke: #000; stroke-opacity: .24; stroke-width: 2.2; stroke-linejoin: round; }
+.hudframe .ggl { fill: none; stroke: #ffe7b4; stroke-opacity: 0; stroke-width: 16; stroke-linejoin: round; transition: stroke-opacity .25s ease; }
+.hudframe .gbd { fill: url(#hudBody) rgba(46, 41, 37, .52); }
+.hudframe .glo { fill: none; stroke: url(#hudLo) transparent; stroke-width: 14; stroke-linejoin: round; }
+.hudframe .ghl { fill: none; stroke: url(#hudHi) transparent; stroke-width: 7; stroke-linejoin: round; }
+.hudframe .gpl { fill: #fff3dc; fill-opacity: .04; stroke: #ffe7b4; stroke-opacity: .15; stroke-width: 1.4; stroke-linejoin: round; }
+.hudframe .grm { fill: none; stroke: url(#hudRim) rgba(255, 226, 166, .3); stroke-width: 1.3; stroke-linejoin: round; }
+/* a tab under the pointer, or with its pop-up open: lighter glass, a full candle-white rim (no hover look on a touch
+   screen, where it would stick after the tap) */
+@media (hover: hover) {
+  .hudframe :is(.hudbtn, .sidebtn):hover:not(:disabled) .gbd { fill: url(#hudBodyHi) rgba(60, 54, 49, .56); }
+  .hudframe :is(.hudbtn, .sidebtn):hover:not(:disabled) .grm { stroke: var(--rim-hi); stroke-width: 3; }
+}
+.hudframe .hudbtn.open .gbd { fill: url(#hudBodyHi) rgba(60, 54, 49, .56); }
+.hudframe .hudbtn.open .grm, .hudframe :is(.hudbtn, .sidebtn):focus-visible .grm { stroke: var(--rim-hi); stroke-width: 3; }
+/* Rapid on, Auto running: the tab is lit - gold glass, its icon in dark ink */
+.hudframe .sidebtn.on .gbd, .hudframe .sidebtn.on:hover:not(:disabled) .gbd { fill: url(#hudBodyOn) #ffc23a; }
+.hudframe .sidebtn.on .ghl { opacity: 0; }
+.hudframe .sidebtn.on .glo { opacity: .35; }
+.hudframe .sidebtn.on .grm { stroke: var(--rim-hi); }
+.hudframe :is(.hudbtn, .sidebtn):active:not(:disabled) { transform: scale(.93); }
+
+/* ---------- the icons: Juice Dojo's glyphs as pictures with their own shading, edge and shadow (no masks) ---------- */
+html .hudframe .hudbtn::before, html .hudframe .sidebtn::before {
+  width: calc(36px * var(--hs, 1)); height: calc(36px * var(--hs, 1));
+  background: var(--icon) center / contain no-repeat; -webkit-mask: none; mask: none; filter: none; opacity: 1; }
+.hudframe .hudbtn.menu { --icon: var(--k-menu); }
+.hudframe .hudbtn.audio { --icon: var(--k-sound); }
+.hudframe .hudbtn.audio.off { --icon: var(--k-mute); }   /* sound and music both at zero */
+.hudframe .sidebtn.rapid { --icon: var(--k-bolt); --ink: var(--i-bolt); }
+.hudframe .sidebtn.auto { --icon: var(--k-play); --ink: var(--i-play); }
+.hudframe .sidebtn.auto.on { --icon: var(--k-stop); --ink: var(--i-stop); }   /* running: the press stops it */
+/* on a lit tab: the same glyph in dark ink */
+html .hudframe .sidebtn.on::before, html .hudframe .sidebtn.on:disabled::before {
+  width: calc(32px * var(--hs, 1)); height: calc(32px * var(--hs, 1)); background: var(--lit-ink);
+  -webkit-mask: var(--ink) center / contain no-repeat; mask: var(--ink) center / contain no-repeat; filter: none; }
+/* the rounds left, on the Auto tab's corner (lit gold while they run): a chip of the dark glass with a gold figure */
+html .hudframe .sidebtn #autoN { color: var(--hud-accent); background: var(--glass-solid);
+  border: calc(2px * var(--hs, 1)) solid; border-color: var(--glass-rim); box-shadow: 0 calc(2px * var(--hs, 1)) 0 rgba(0, 0, 0, .35); }
+
+/* ---------- the readouts: gold labels over white figures with a dark edge, straight on the bar's glass ---------- */
+html .hudbar .hudstat { align-self: center; height: calc(76px * var(--hs, 1)); box-sizing: border-box; padding: 0 calc(14px * var(--hs, 1));
+  border: 0; border-radius: 0; background: none; box-shadow: none; }
+html .hudbar .hudstat.win { border: 0; padding: 0 calc(12px * var(--hs, 1)); }
+html .hudstat .lbl, html #balanceLbl { color: var(--hud-accent); font-weight: 700; text-shadow: 0 calc(1.5px * var(--hs, 1)) 0 rgba(0, 0, 0, .75); }
+html .hudstat .lbl .cur { opacity: .8; }
+html .hudstat .val, html #balance, html #betVal, html #roundWin {
+  color: #fff; -webkit-text-stroke: calc(3.4px * var(--hs, 1)) var(--hud-edge); paint-order: stroke fill;
+  text-shadow: 0 calc(2.5px * var(--hs, 1)) 0 rgba(0, 0, 0, .45); }
+html .hudstat.win.zero .val { opacity: .5; text-shadow: none; }
+html .hudstat.bet.boost .val { color: var(--hud-accent); }
+html .hudbar .chip.juris { background: var(--glass-solid); border: 1px solid rgba(255, 231, 180, .35); }
+@media (max-width: 1100px) and (orientation: portrait) {
+  html .hudbar .hudstat, html .hudbar .hudstat.win { padding: 0 calc(7px * var(--hs, 1)); }
+  html .hudstat.bet.boost .lbl { font-size: calc(11px * var(--hs, 1)); letter-spacing: .05em; }
+}
+/* + and -: two small keys of the same glass */
+html .betstep button { background: var(--glass); border: calc(1.5px * var(--hs, 1)) solid; border-color: var(--glass-rim);
+  border-radius: calc(12px * var(--hs, 1)); box-shadow: var(--glass-in), var(--glass-drop); }
+html #betUp { --icon: var(--k-plus); }
+html #betDown { --icon: var(--k-minus); }
+html #betUp::before, html #betDown::before { left: 12%; top: 12%; width: 76%; height: 76%; background: var(--icon) center / contain no-repeat;
+  -webkit-mask: none; mask: none; transition: opacity .15s ease; }
+@media (hover: hover) { html .betstep button:hover:not(:disabled) { background: var(--glass-hi); border-color: var(--rim-hi); filter: none; } }
+html .betstep button:disabled::before { opacity: .32; }   /* the end of the ladder, or a round playing */
+html .betstep button:focus-visible { border-color: var(--rim-hi); }
+
+/* ---------- the spin button: the hero ----------
+   Its hexagon (.spinglass) is bigger than the bar is tall and stands proud of it, an inset plate in it for depth. The
+   arrows - Juice Dojo's own glyph - are a picture on the button (::after), shaded, with a dark edge; their soft shadow
+   is a separate picture under them (::before) that keeps straight down whatever the angle. They turn once on every
+   press (spun) and slowly for as long as a round plays (spinArrows -> --arrows), as before; the hexagon kicks with
+   the press, lights under the pointer, and glows with a candle-white rim for the whole of a round (armed). */
+html .hudframe .spinwrap .spinbtn { background: none; border: 0; padding: 0; font-size: 0; color: transparent; box-shadow: none; filter: none; }
+html .hudframe .spinwrap .spinbtn::before, html .hudframe .spinwrap .spinbtn::after {
+  content: ""; position: absolute; inset: 20.5% 24.5%; width: auto; height: auto; z-index: 1;
+  background: var(--k-spin) center / contain no-repeat; -webkit-mask: none; mask: none; filter: none;
+  transform: none; scale: 1; rotate: var(--arrows, 0deg); animation: none;
+  transition: scale .18s cubic-bezier(.3, .9, .4, 1.3), opacity .2s ease; }
+html .hudframe .spinwrap .spinbtn::before { z-index: 0; background-image: var(--k-spin-shadow); translate: 0 3.4%; }
+@media (hover: hover) {
+  html .hudframe .spinwrap .spinbtn:hover:not(:disabled)::before, html .hudframe .spinwrap .spinbtn:hover:not(:disabled)::after { scale: 1.07; }
+  .hudframe:has(#spinBtn:hover:not(:disabled)) .spinglass .gbd { fill: url(#hudBodyHi) rgba(60, 54, 49, .56); }
+  .hudframe:has(#spinBtn:hover:not(:disabled)) .spinglass .grm { stroke: var(--rim-hi); stroke-width: 3; }
+}
+html .hudframe .spinwrap .spinbtn:active:not(:disabled)::before, html .hudframe .spinwrap .spinbtn:active:not(:disabled)::after { scale: .94; }
+html .hudframe .spinwrap .spinbtn.spun::before, html .hudframe .spinwrap .spinbtn.spun::after { animation: hudSpin360 .8s cubic-bezier(.55, .05, .15, 1); }
+html .hudframe .spinwrap .spinbtn:disabled { cursor: default; }
+html .hudframe .spinwrap .spinbtn:disabled::before, html .hudframe .spinwrap .spinbtn:disabled::after { opacity: .45; }
+.hudframe:has(#spinBtn:disabled) .spinglass { opacity: .6; }
+.hudframe:has(#spinBtn.armed) .spinglass .gbd { fill: url(#hudBodyHi) rgba(60, 54, 49, .56); }
+.hudframe:has(#spinBtn:focus-visible) .spinglass .grm { stroke: var(--rim-hi); stroke-width: 3; }
+.hudframe:has(#spinBtn.armed) .spinglass .grm { stroke: #ffe7b4; stroke-width: 3.4; }
+.hudframe:has(#spinBtn.armed) .spinglass .ggl { stroke-opacity: .22; }
+.hudframe:has(#spinBtn.spun) .spinglass { animation: hudPunch .34s cubic-bezier(.25, .8, .35, 1); }
+@keyframes hudSpin360 { from { rotate: 0deg; } to { rotate: 360deg; } }
+@keyframes hudPunch {
+  0% { transform: none; } 18% { transform: scale(.95) rotate(-1.2deg); } 40% { transform: scale(1.05) rotate(1deg); }
+  60% { transform: scale(.99) rotate(-.6deg); } 78% { transform: scale(1.01) rotate(.3deg); } 100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hudframe:has(#spinBtn.spun) .spinglass, html .hudframe .spinwrap .spinbtn.spun::before, html .hudframe .spinwrap .spinbtn.spun::after { animation: none; }
+}
+
+/* ---------- the pop-ups (auto play, volume): the same glass, thick enough to read on ---------- */
+html .hudpop { background: var(--glass-solid); border: 2px solid; border-color: var(--glass-rim); box-shadow: var(--glass-in), 0 12px 26px rgba(0, 0, 0, .38); }
+html .hudpop::after { background: #0b0806; border-right-color: rgba(255, 226, 166, .3); border-bottom-color: rgba(255, 226, 166, .3); }
+html #autoPop .poptitle, html .vpop .vlbl { color: var(--hud-accent); text-shadow: 0 1.5px 0 rgba(0, 0, 0, .6); }
+html #autoPop .popsub b { color: var(--hud-accent); }
+html .autoopts button { background: var(--glass); border: 2px solid; border-color: var(--glass-rim); color: #fff; box-shadow: var(--glass-in); }
+@media (hover: hover) { html .autoopts button:hover:not(:disabled) { background: var(--glass-hi); border-color: var(--rim-hi); } }
+html .autoopts button.on, html .autoopts button.on:hover:not(:disabled) { background: var(--glass-lit); border-color: var(--rim-hi); color: var(--lit-ink); }
+html .autoopts button.on small { color: rgba(42, 20, 4, .75); }
+html #autoPop #autoYes, html #autoPop #autoYes:not(:disabled) { background: var(--glass-lit); border: 2px solid var(--hud-edge); color: var(--lit-ink); box-shadow: 0 3px 0 rgba(0, 0, 0, .35); }
+html #autoPop #autoYes:hover:not(:disabled) { filter: none; box-shadow: 0 3px 0 rgba(0, 0, 0, .35), 0 0 0 3px rgba(255, 231, 180, .3); }
+html .vwell { background: rgba(0, 0, 0, .45); box-shadow: inset 0 1px 0 rgba(0, 0, 0, .5), 0 1px 0 rgba(255, 231, 180, .2); }
+html .vfill { background: linear-gradient(180deg, #ffe9a8, #e0a21c); }
+html .vknob { background: linear-gradient(180deg, #fff, #e6d6bd); border-color: var(--hud-edge); box-shadow: 0 2px 0 rgba(0, 0, 0, .4); }
+.bottom :focus-visible { outline-color: var(--rim-hi); }
+
+/* ---------- the phone tier: nothing in the HUD filtered, blurred, blended or moving at idle ---------- */
+html.mob .hudpop { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--glass-in), var(--glass-drop); }
+html.mob .bottom *, html.mob .bottom *::before, html.mob .bottom *::after { filter: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; mix-blend-mode: normal !important; }
+html.mob .bonusbtn, html.mob .bonusbtn *, html.mob .bonusbtn::before, html.mob .bonusbtn::after { animation: none !important; }
