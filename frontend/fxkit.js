@@ -24,6 +24,10 @@
 
 const FX = (() => {
   const TAU = Math.PI * 2;
+  // the phone tier (index.html sets window.MOBILE): a smaller particle pool, fewer wet stains lit at once, half-size
+  // ray fans - the sprite caches and the pool are memory an iPhone has to hold alongside the fruit sheets
+  const PHONE = !!window.MOBILE;
+  const sz = f => f.size * (f.drawScale || 1);             // a fruit's size as drawn (the bomb swells as it ticks)
   const memo = new Map();
   const once = (key, make) => { let c = memo.get(key); if (!c) { c = make(); memo.set(key, c); } return c; };
   const canvas = (w, h = w) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return [c, c.getContext("2d")]; };
@@ -81,7 +85,7 @@ const FX = (() => {
   // a fan of light rays of uneven width and length, soft-edged (seed: a different fan)
   function rays(col, seed = 1) {
     return once(`rays${col}${seed}`, () => {
-      const N = 512, h = N / 2, [c, x] = canvas(N);
+      const N = PHONE ? 256 : 512, h = N / 2, [c, x] = canvas(N);
       let s = seed * 7919;
       const r01 = () => ((s = (s * 16807) % 2147483647) / 2147483647);
       x.globalCompositeOperation = "lighter";
@@ -99,6 +103,7 @@ const FX = (() => {
           x.closePath(); x.fill();
         }
       }
+      if (PHONE) return c;                              // (no second canvas per fan on a phone)
       const [c2, x2] = canvas(N);                       // a touch of blur where the browser can
       x2.filter = "blur(2px)"; x2.drawImage(c, 0, 0);
       return x2.filter === "blur(2px)" ? c2 : c;
@@ -240,12 +245,12 @@ const FX = (() => {
     if (!tr) return null;
     const n = tr.length, u = ((f.spin / TAU) % 1 + 1) % 1 * n, i0 = Math.floor(u) % n, i1 = (i0 + 1) % n, fr = u - Math.floor(u);
     const lerp = j => tr[i0][j] + (tr[i1][j] - tr[i0][j]) * fr;
-    const k = f.size * 1.06, lx = (lerp(0) - .5) * k, ly = (lerp(1) - .5) * k, a = tilt(f), c = Math.cos(a), s = Math.sin(a);
+    const k = sz(f) * 1.06, lx = (lerp(0) - .5) * k, ly = (lerp(1) - .5) * k, a = tilt(f), c = Math.cos(a), s = Math.sin(a);
     return { x: f.x + lx * c - ly * s, y: f.y + lx * s + ly * c, vis: lerp(2) };
   }
 
   /* ------------------------------------------------------------------ particles */
-  const P = [], MAX = 560, strings = [];
+  const P = [], MAX = PHONE ? 320 : 560, strings = [];
   function add(p) { if (P.length >= MAX) P.splice(0, 40); p.age = 0; P.push(p); return p; }
   const glitter = (x, y, vx, vy, col, r, life, extra) => add(Object.assign({ k: "gl", x, y, vx, vy, col, r, life, drag: 1.8, grav: 120, tw: rnd(8, 20), ph: rnd(0, TAU) }, extra));
 
@@ -330,7 +335,7 @@ const FX = (() => {
     // the special fruit: what they shed as they fall
     for (const f of world.fruit) {
       if (!live(f)) continue;
-      const A = AURA[f.id], R = f.size, sp = Math.hypot(f.vx, f.vy);
+      const A = AURA[f.id], R = sz(f), sp = Math.hypot(f.vx, f.vy);
       if (A.trail || A.orbit) {
         f.fxGl = (f.fxGl || 0) + dt * (10 + Math.min(26, sp / 35));
         while (f.fxGl >= 1) {
@@ -343,7 +348,7 @@ const FX = (() => {
       if (A.fuse) {
         const q = fusePos(f);
         if (q && q.vis > .5) {
-          f.fxSp = (f.fxSp || 0) + dt * 110;
+          f.fxSp = (f.fxSp || 0) + dt * 110 * (1 + 1.5 * (f.heat || 0));   // it spits harder as it heats up
           while (f.fxSp >= 1) {
             f.fxSp--;
             const a = -Math.PI / 2 + rnd(-1.5, 1.5), v = rnd(90, 330) * k;
@@ -420,13 +425,22 @@ const FX = (() => {
   // behind a special fruit: its halo, its turning rays, its light streak, the far side of its twinkle ring
   function auraBack(ctx, f) {
     if (!live(f)) return;
-    const A = AURA[f.id], R = f.size, t = clock();
+    const A = AURA[f.id], R = sz(f), t = clock();
     if (f.fxPh == null) f.fxPh = rnd(0, TAU);
     ctx.save(); ctx.globalCompositeOperation = "lighter";
-    const pulse = .5 + .5 * Math.sin(t * (A.fuse ? 10 : 3.1) + f.fxPh);
-    let r = R * (1.32 + .12 * pulse);
-    ctx.globalAlpha = A.fuse ? .22 + .3 * pulse : .6 + .2 * pulse;
+    const heat = f.heat || 0;
+    const pulse = .5 + .5 * Math.sin(t * (A.fuse ? 10 + 14 * heat : 3.1) + f.fxPh);
+    let r = R * (1.32 + .12 * pulse + .35 * heat);
+    ctx.globalAlpha = A.fuse ? Math.min(1, .22 + .3 * pulse + .4 * heat) : .6 + .2 * pulse;
     ctx.drawImage(glow(A.col), f.x - r, f.y - r, r * 2, r * 2);
+    if (A.fuse && f.tickAt != null) {                                   // the bomb's tension beat: each tick flares it red-hot
+      const tk = Math.max(0, 1 - (t - f.tickAt) / .38);
+      if (tk > 0) { r = R * (1.5 + .7 * (1 - tk)); ctx.globalAlpha = .75 * tk; ctx.drawImage(glow("#ff6a2a"), f.x - r, f.y - r, r * 2, r * 2); }
+      if (heat > .75) {                                                  // and at the end it glows white-hot
+        const w = (heat - .75) / .25 * (.55 + .45 * Math.sin(t * 46)); r = R * .9;
+        ctx.globalAlpha = .55 * w; ctx.drawImage(glow("#fff2d0"), f.x - r, f.y - r, r * 2, r * 2);
+      }
+    }
     r = R * .95;                                                         // the colour hugging its edge
     ctx.globalAlpha = A.fuse ? .2 : .55;
     ctx.drawImage(glow(A.col), f.x - r, f.y - r, r * 2, r * 2);
@@ -468,7 +482,7 @@ const FX = (() => {
     if (A.fuse) {
       const q = fusePos(f);
       if (q && q.vis > .02) {
-        const fl = .82 + .22 * Math.sin(t * 37) + .14 * Math.sin(t * 61 + 1), r = f.size * .66 * fl;
+        const fl = .82 + .22 * Math.sin(t * 37) + .14 * Math.sin(t * 61 + 1), r = sz(f) * .66 * fl * (1 + .22 * (f.heat || 0));
         ctx.globalAlpha = q.vis;
         ctx.drawImage(flare("#ffb43a"), q.x - r, q.y - r, r * 2, r * 2);
         const c = r * .5; ctx.drawImage(dot("#fff2c0"), q.x - c, q.y - c, c * 2, c * 2);
@@ -479,7 +493,7 @@ const FX = (() => {
   function orbit(ctx, f, A, front, t) {
     const n = A.orbit;
     if (!n) return;
-    const R = f.size, ct = Math.cos(-.42), st = Math.sin(-.42);
+    const R = sz(f), ct = Math.cos(-.42), st = Math.sin(-.42);
     for (let i = 0; i < n; i++) {
       const th = t * 1.7 + f.fxPh + i * TAU / n, depth = Math.sin(th);
       if ((depth > 0) !== front) continue;
@@ -582,7 +596,7 @@ const FX = (() => {
   }
 
   /* ------------------------------------------------------------------ stains on the wall */
-  const STAIN = { splat: [], drip: [], meta: {} }, wet = [], WET_MAX = 40;
+  const STAIN = { splat: [], drip: [], meta: {} }, wet = [], WET_MAX = PHONE ? 12 : 40;
   function loadStains() {
     for (const kind of ["splat", "drip"]) for (let i = 1; i <= 4; i++) {
       const im = new Image(); im.src = `assets/fx/stain_${kind}${i}.webp`; im.dataset.name = kind + i; STAIN[kind].push(im);
@@ -605,7 +619,7 @@ const FX = (() => {
   // the same the other way round, darkened, is the rim in shadow. Plus a faint sheen and the render's own glints.
   // One canvas, gloss on the left half, shade on the right.
   function wetLight(im, dw, dh, rot) {
-    const sc = Math.min(1.5, DPR), w = im.naturalWidth / 3, h = im.naturalHeight, cs = Math.cos(rot), sn = Math.sin(rot);
+    const sc = Math.min(PHONE ? 1 : 1.5, DPR), w = im.naturalWidth / 3, h = im.naturalHeight, cs = Math.cos(rot), sn = Math.sin(rot);
     const bw = Math.abs(dw * cs) + Math.abs(dh * sn) + 8, bh = Math.abs(dw * sn) + Math.abs(dh * cs) + 8;
     const cw = Math.ceil(bw * sc), ch = Math.ceil(bh * sc), [c, x] = canvas(cw * 2, ch);
     const d = Math.max(.9, Math.min(2.4, dw * .008)) * sc;
@@ -792,21 +806,85 @@ const FX = (() => {
     }
   }
   // the bomb goes off: a white-orange flare and rays over the fireball, sparks everywhere
+  // (cinematic pass, 2026-12-03: a white core first, a ring of smoke rolling out, big slow embers hanging after it)
   function boom(x, y) {
     if (REDUCED) return;
     const k = k1();
-    flash(x, y, flare("#ffd27a"), S * 6.5, .55, 1, rnd(0, TAU), .4);
-    flash(x, y, rays("#ff7a12", 1), S * 7.5, .8, .9, rnd(0, TAU), .8, .7);
-    for (let i = 0; i < 30; i++) {
-      const a = rnd(0, TAU), v = rnd(400, 1200) * k;
-      add({ k: "sp", x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200 * k, col: pick(["#fff6c8", "#ffd27a", "#ff7a12"]), r: rnd(1.4, 3) * k, life: rnd(.3, .7), drag: 1.2, grav: 1100 });
+    flash(x, y, glow("#fff6e0"), S * 4.2, .22, 1, 0, 0, .2);
+    flash(x, y, flare("#ffd27a"), S * 7.5, .6, 1, rnd(0, TAU), .4);
+    flash(x, y, rays("#ff7a12", 1), S * 8.5, .9, .95, rnd(0, TAU), .8, .7);
+    flash(x, y, rays("#ffd27a", 2), S * 6, .7, .7, rnd(0, TAU), -1.1, .8);
+    for (let i = 0; i < 42; i++) {
+      const a = rnd(0, TAU), v = rnd(400, 1300) * k;
+      add({ k: "sp", x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200 * k, col: pick(["#fff6c8", "#ffd27a", "#ff7a12"]), r: rnd(1.4, 3.2) * k, life: rnd(.3, .8), drag: 1.2, grav: 1100 });
     }
+    for (let i = 0, n = PHONE ? 10 : 16; i < n; i++) {    // the smoke ring, rolling out and rising
+      const a = i / n * TAU + rnd(-.15, .15), v = rnd(380, 560) * k;
+      add({ k: "sm", x: x + Math.cos(a) * S * .3, y: y + Math.sin(a) * S * .3, vx: Math.cos(a) * v, vy: Math.sin(a) * v * .7 - 40 * k,
+            r: rnd(16, 26) * k, grow: rnd(60, 100) * k, life: rnd(1, 1.5), drag: 2.4, grav: -60, col: "#4a3f38" });
+    }
+    for (let i = 0; i < 14; i++) {                          // big embers that hang and drift down after the blast
+      const a = rnd(0, TAU), v = rnd(200, 650) * k;
+      add({ k: "em", x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 260 * k, col: pick(["#ffb347", "#ffd27a", "#ff7a12"]),
+            r: rnd(2.2, 4) * k, life: rnd(1.2, 2.2), drag: 1.6, grav: 160, sway: 40, ph: rnd(0, TAU) });
+    }
+  }
+  // the bomb's tension beat: on every tick its fuse throws a burst of sparks and a flare
+  function fuseBurst(f, n = 12) {
+    if (REDUCED || !f) return;
+    const q = fusePos(f) || { x: f.x, y: f.y - sz(f) * .45 }, k = k1();
+    flash(q.x, q.y, flare("#ffb43a"), sz(f) * 1.9, .3, 1, rnd(0, TAU), rnd(-2, 2), .5);
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + rnd(-1.9, 1.9), v = rnd(220, 620) * k;
+      add({ k: "sp", x: q.x, y: q.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, col: pick(["#ffffff", "#fff6c8", "#ffd27a", "#ff9a2a"]),
+            r: rnd(1.2, 2.6) * k, life: rnd(.22, .5), drag: 1.4, grav: 700 });
+    }
+  }
+  // a paying fruit is picked out before the blade (the line lock): a flare and a ring of glitter in its juice colour
+  function lockOn(f, col) {
+    if (REDUCED || !f) return;
+    const k = k1(), R = sz(f);
+    flash(f.x, f.y, glow(col), R * 2.6, .45, .8, 0, 0, .5);
+    flash(f.x, f.y, flare(col), R * 2.2, .35, 1, rnd(0, TAU), rnd(-1.5, 1.5), .4);
+    for (let i = 0, n = PHONE ? 8 : 14; i < n; i++) {
+      const a = i / n * TAU, v = rnd(140, 260) * k;
+      glitter(f.x + Math.cos(a) * R * .45, f.y + Math.sin(a) * R * .45, Math.cos(a) * v + f.vx * .5, Math.sin(a) * v + f.vy * .5,
+              Math.random() < .6 ? col : "#ffffff", rnd(1.2, 2.4) * k, rnd(.35, .7), { drag: 3.2, grav: 60 });
+    }
+  }
+  // a soft bloom of light (the wave reaching the board, a shockwave's core)
+  function glowFlash(x, y, col, size, dur = .4, a = .5) { if (!REDUCED) flash(x, y, glow(col), size, dur, a, 0, 0, .3); }
+
+  // In front of everything: a few big out-of-focus lights close to the lens. They hang in screen space but move 1.4x
+  // as far as the wall when the camera moves, so a close-up reads in three planes (fore, fruit, wall).
+  const fore = [];
+  function drawFore(ctx, cam) {
+    if (REDUCED) return;
+    if (!fore.length || fore.w !== W || fore.h !== H) {
+      fore.length = 0; fore.w = W; fore.h = H;
+      const n = PHONE ? 4 : 7;
+      for (let i = 0; i < n; i++) {                        // round the edges of the frame, never over the board
+        const side = i % 2 ? 1 : 0, y = rnd(.05, .95) * H;
+        fore.push({ x: side ? W - rnd(-.04, .14) * W : rnd(-.04, .14) * W, y, r: rnd(.7, 1.5) * S, a: rnd(.05, .1), ph: rnd(0, TAU), vy: rnd(-6, -2),
+                    col: pick(["#ffd27a", "#ffb35c", "#ffe2a8"]) });
+      }
+    }
+    const t = clock(), z = 1 + (cam.z - 1) * 1.4, cx = W / 2 + (cam.x - W / 2) * 1.4, cy = H / 2 + (cam.y - H / 2) * 1.4;
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const b of fore) {
+      b.y = wrap(b.y + b.vy * .016, -b.r, H + b.r);
+      const x = W / 2 + (b.x - cx) * z, y = H / 2 + (b.y - cy) * z, r = b.r * z;
+      const col = room.mode === 2 ? "#ff4fa8" : room.mode ? "#ffae42" : b.col;
+      ctx.globalAlpha = b.a * (.75 + .25 * Math.sin(t * .4 + b.ph)) * (room.mode ? 1.3 : 1);
+      ctx.drawImage(bokeh(col), x - r, y - r, r * 2, r * 2);
+    }
+    ctx.restore();
   }
   // a special fruit is picked out (the star fruit's chime): a quick flare and a few sparkles
   function ping(f) {
     if (REDUCED || !f) return;
     const A = AURA[f.id] || AURA.SC;
-    flash(f.x, f.y, flare(A.hot), f.size * 2.4, .5, .9, rnd(0, TAU), rnd(-1, 1));
+    flash(f.x, f.y, flare(A.hot), sz(f) * 2.4, .5, .9, rnd(0, TAU), rnd(-1, 1));
     for (let i = 0; i < 10; i++) { const a = rnd(0, TAU), v = rnd(80, 260) * k1(); glitter(f.x, f.y, Math.cos(a) * v + f.vx * .5, Math.sin(a) * v + f.vy * .5, A.glit, rnd(1.2, 2.6) * k1(), rnd(.5, 1)); }
   }
   // a pop of text (a win, a multiplier) throws a little glitter
@@ -844,13 +922,14 @@ const FX = (() => {
     for (const A of Object.values(AURA)) { glow(A.col); glow(A.hot); flare(A.hot); dot(A.glit); dot(A.hot); if (A.rays) { rays(A.col, 1); rays(A.hot, 2); } if (A.trail) { streak(A.col); streak(A.hot); } }
     for (const c of ["#ffd27a", "#ffb35c", "#ffe2a8", "#ffae42", "#ff4fa8", "#a35cff"]) bokeh(c);
     for (const c of ["#ffffff", "#7fd4ff", "#ffb347", "#ffe9a8", "#ffe7a0", "#ffe6b8", "#ffd84a"]) { dot(c); flare(c); }
-    flare("#ffb43a"); flare("#ffd27a"); rays("#ff7a12", 1); glow("#5d544c"); snow(); wetDot();
+    flare("#ffb43a"); flare("#ffd27a"); rays("#ff7a12", 1); rays("#ffd27a", 2); glow("#5d544c"); glow("#4a3f38"); glow("#fff6e0");
+    glow("#ff6a2a"); glow("#fff2d0"); glow("#ffe2a8"); snow(); wetDot();
     if (META) for (const [id, m] of Object.entries(META.fruit)) {     // every juice's drops, chunks, seeds
-      if (m.juice) { droplet(m.juice); tail(m.juice); droplet(shade(m.juice, -.22)); glow(m.juice); }
+      if (m.juice) { droplet(m.juice); tail(m.juice); droplet(shade(m.juice, -.22)); glow(m.juice); flare(m.juice); }
       if (FLESH[id]) chunkSpr(FLESH[id]);
       if (SEEDS[id]) seedSpr(SEEDS[id]);
     }
   }
   return { update, drawRoom, auraBack, auraFront, drawParts, drawTop, cut, burst, boom, ping, sparkle, bladeHead, glint, textGlow,
-           setFrenzy, warm, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, AURA, sprite: { glow, dot, flare, rays, droplet } };
+           fuseBurst, lockOn, glowFlash, drawFore, setFrenzy, warm, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, AURA, sprite: { glow, dot, flare, rays, droplet } };
 })();

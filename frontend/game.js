@@ -14,10 +14,13 @@
 "use strict";
 
 const T = s => (RGS.social ? s.replace(/\bBet\b/g, "Play").replace(/\bBuy\b/g, "Get").replace(/\bbet\b/g, "play")
-                              .replace(/\bbuy\b/g, "get").replace(/\bBonus Buy\b/g, "Bonus").replace(/\bCost\b/g, "Price") : s);
+                              .replace(/\bbuy\b/g, "get").replace(/\bBonus Buy\b/g, "Bonus").replace(/\bCost\b/g, "Price")
+                              .replace(/\bPayout\b/g, "Win") : s);
 const UNIT = RGS.UNIT;
 const MAX_WIN = 5000;
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// the phone tier (index.html): half-frame fruit sheets, music streamed, mono 32 kHz effects, no extra canvases
+const PHONE = !!window.MOBILE;
 const NAME = { H1: "Watermelon", H2: "Pineapple", H3: "Dragon Fruit", H4: "Coconut", L1: "Orange", L2: "Apple",
                L3: "Lemon", L4: "Kiwi", SC: "Star Fruit", BOMB: "Bomb", PW2: "x2 Peach", PW3: "x3 Peach",
                PW5: "x5 Peach", PW10: "x10 Peach", FRZ: "Frost Grapes", JM: "Gold Melon" };
@@ -60,6 +63,7 @@ function layout() {
   Object.assign(b.style, { left: GX + "px", top: GY + "px", width: 4 * S + "px", height: 4 * S + "px" });
   // the frenzy counter is painted on the wall beside the board; on a narrow screen, in the two top corners
   const rs = document.documentElement.style, side = GX;
+  document.documentElement.classList.toggle("narrow", side < 130);   // (the meters take the two top corners)
   if (side >= 130) {
     const cw = Math.min(side * .86, 280);
     rs.setProperty("--wcw", cw + "px");
@@ -82,7 +86,10 @@ let META = null;
 async function loadArt(progress) {
   // the lettering's typeface, before any canvas pop or badge is drawn with it
   const font = document.fonts ? document.fonts.load('40px "Gang of Three"').catch(() => 0) : 0;
-  META = await (await fetch("assets/fruit/meta.json")).json();
+  // A phone takes the phone sheets (assets/fruit/s, tools/pack_phone_sheets.py: 128 px cells, every other frame of the
+  // tumble, crossfaded): ~61 MB decoded for all fifteen against ~126 MB for the 3/4-size set (iPhone 12 profile,
+  // 2026-12-03). They have their own meta (frame lists, fuse track); other touch screens keep the 3/4-size set.
+  META = await (await fetch(PHONE ? "assets/fruit/s/meta.json" : "assets/fruit/meta.json")).json();
   FX.warm();                                 // the glows, flares and rays the FX kit stamps, built while it loads
   const stains = FX.loadStains();            // the wall stains' layers (tools/stain_layers.py)
   for (let i = 1; i <= 4; i++) { const im = new Image(); im.src = `assets/fx/splat${i}.webp`; SPLATS.push(im); }
@@ -97,8 +104,8 @@ async function loadArt(progress) {
   const ids = Object.keys(META.fruit);
   // phones and tablets take the 3/4-size sheets (assets/fruit/m, 144 px cells): the full set is ~230 MB once
   // decoded, too much for a phone's GPU memory (lag pass, owner 2026-11-18); a fruit there is drawn ~150 px anyway
-  const phone = /[?&]device=mobile/.test(location.search) || (matchMedia && matchMedia("(pointer: coarse)").matches);
-  const dir = phone ? "assets/fruit/m/" : "assets/fruit/";
+  const phone = !PHONE && (/[?&]device=mobile/.test(location.search) || (matchMedia && matchMedia("(pointer: coarse)").matches));
+  const dir = PHONE ? "assets/fruit/s/" : phone ? "assets/fruit/m/" : "assets/fruit/";
   if (phone) META.cell = Math.round(META.cell * .75);
   let done = 0;
   await Promise.all(ids.map(id => new Promise(res => {
@@ -165,8 +172,15 @@ function fnHTML(text, cls = "gold", attrs = "") {
 }
 
 /* ---------------------------------------------------------------- world */
-const world = { fruit: [], pieces: [], drops: [], blades: [], pops: [], rings: [], blocks: [], mists: [], cuts: [], runs: [], lens: [], drips: [], bursts: [], booms: [] };
+const world = { fruit: [], pieces: [], drops: [], blades: [], pops: [], rings: [], blocks: [], mists: [], cuts: [], runs: [], lens: [], drips: [], bursts: [], booms: [],
+                shocks: [], chains: [] };
 let timeScale = 1, simClock = 0, shake = 0;
+// Hit-stop (cinematic pass, 2026-12-03): a heavy cut or the blast freezes the world for a few frames (the blade, the
+// flashes and the camera keep moving), the beat that makes a hit land. Never in skip, never with reduced motion.
+let freezeUntil = 0;
+function hitStop(ms) { if (!state.skip && !REDUCED) freezeUntil = Math.max(freezeUntil, performance.now() + ms); }
+// The screen's grade: a red danger vignette that breathes in while the bomb ticks, and a warm glow after the blast
+const grade = { danger: 0, dangerTo: 0, kick: 0, warm: 0 };
 const speed = () => (state.skip ? 3.2 : state.turbo ? 1.7 : 1);
 const simWaiters = [];
 const untilSim = t => new Promise(res => simWaiters.push({ t, res }));
@@ -190,7 +204,10 @@ function tweenTime(to, ms) {
 // (#stain) get the same transform in CSS, so the room zooms as one. camFocus(list) frames a set of fruit
 // (followed as they fall; a sliced one is held at where it was cut), camFocus(null) eases back to the full
 // view. `cine` (0..1) fades in a vignette while a close-up is on. (Owner, 2026-11-18: line close-ups.)
-const cam = { x: 0, y: 0, z: 1, track: null, cine: 0, css: "", maxZ: 1.6 };
+// `punch` (cinematic pass): a quick extra zoom on a hit that springs back by itself; `fast`: the next release eases
+// out quickly (the blast throws the camera back out); `ze`: the zoom actually shown (z with the punch on top).
+const cam = { x: 0, y: 0, z: 1, track: null, cine: 0, css: "", maxZ: 1.6, punch: 0, fast: false, ze: 1 };
+const camPunch = k => { if (!state.skip && !REDUCED) cam.punch = Math.min(.14, cam.punch + k); };
 function camFocus(list) {
   if (list && list.some(Boolean)) SFX.camWhoosh();
   cam.track = list ? list.filter(Boolean).map(f => ({ f, x: f.x, y: f.y })) : null;
@@ -207,8 +224,8 @@ function camUpdate(rdt) {
     tz = Math.max(1, Math.min(cam.maxZ, W / (x1 - x0 + S * 2.6), H / (y1 - y0 + S * 2.4)));
     tx = (x0 + x1) / 2; ty = (y0 + y1) / 2;
   }
-  // gentle easing in and out (owner, 2026-11-18: a little slower and smoother)
-  const ez = 1 - Math.exp(-rdt * 3.2), ep = 1 - Math.exp(-rdt * 4.4);
+  // gentle easing in and out (owner, 2026-11-18: a little slower and smoother); a fast release after the blast
+  const ez = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 9 : 3.2)), ep = 1 - Math.exp(-rdt * (cam.fast && !cam.track ? 10 : 4.4));
   cam.z += (tz - cam.z) * ez;
   // keep the view inside the room: never show past the edges of the wall
   const hw = W / (2 * cam.z), hh = H / (2 * cam.z);
@@ -216,20 +233,22 @@ function camUpdate(rdt) {
   cam.x += (tx - cam.x) * ep; cam.y += (ty - cam.y) * ep;
   cam.x = Math.min(W - hw, Math.max(hw, cam.x)); cam.y = Math.min(H - hh, Math.max(hh, cam.y));
   cam.cine += ((cam.track ? 1 : 0) - cam.cine) * (1 - Math.exp(-rdt * 6));
-  if (!cam.track && Math.abs(cam.z - 1) < .001) { cam.z = 1; cam.x = W / 2; cam.y = H / 2; }
+  if (!cam.track && Math.abs(cam.z - 1) < .001) { cam.z = 1; cam.x = W / 2; cam.y = H / 2; cam.fast = false; }
+  cam.punch = cam.punch < .0008 ? 0 : cam.punch * Math.exp(-rdt * 7.5);
+  cam.ze = cam.z * (1 + cam.punch);   // (a punch only ever zooms in, about the view's centre: it stays inside the room)
   // the wall moves exactly with the scene (its stains are painted on it); what hangs in front moves a touch more
-  const key = cam.z === 1 ? "" : `${cam.x.toFixed(1)},${cam.y.toFixed(1)},${cam.z.toFixed(4)}`;
+  const key = cam.ze === 1 ? "" : `${cam.x.toFixed(1)},${cam.y.toFixed(1)},${cam.ze.toFixed(4)}`;
   if (key !== cam.css) {
     cam.css = key;
     for (const [el, f] of [[$("bg"), 1], [stain, 1], [$("mid"), 1.15]]) {
       if (!key) { el.style.transform = ""; continue; }
-      const z = 1 + (cam.z - 1) * f, cx = W / 2 + (cam.x - W / 2) * f, cy = H / 2 + (cam.y - H / 2) * f;
+      const z = 1 + (cam.ze - 1) * f, cx = W / 2 + (cam.x - W / 2) * f, cy = H / 2 + (cam.y - H / 2) * f;
       el.style.transformOrigin = "0 0";
       el.style.transform = `translate(${(W / 2 - cx * z).toFixed(2)}px, ${(H / 2 - cy * z).toFixed(2)}px) scale(${z.toFixed(4)})`;
     }
   }
 }
-const camApply = ctx => { if (cam.z !== 1) { ctx.translate(W / 2, H / 2); ctx.scale(cam.z, cam.z); ctx.translate(-cam.x, -cam.y); } };
+const camApply = ctx => { if (cam.ze !== 1) { ctx.translate(W / 2, H / 2); ctx.scale(cam.ze, cam.ze); ctx.translate(-cam.x, -cam.y); } };
 
 /* ---------------------------------------------------------------- marquee bulbs */
 // The casino hall's beam of bulbs chases like an old fruit machine's (owner, 2026-11-18: "the old 2000s fruit
@@ -296,12 +315,12 @@ let last = performance.now();
 function frame(now) {
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  const dt = rdt * timeScale * speed();
+  const dt = rdt * timeScale * speed() * (now < freezeUntil ? .04 : 1);
   simClock += dt;
   for (let i = simWaiters.length - 1; i >= 0; i--) if (simClock >= simWaiters[i].t) { simWaiters[i].res(); simWaiters.splice(i, 1); }
   step(dt, rdt);
   camUpdate(rdt);
-  draw(rdt);
+  draw(rdt);   // (draw takes the real frame time: the bomb's swell and the lock flares run in real time)
   requestAnimationFrame(frame);
 }
 
@@ -409,6 +428,13 @@ function step(dt, rdt) {
   world.pops = world.pops.filter(p => p.age < p.dur);
   for (const r of world.rings) r.age += rdt * speed();
   world.rings = world.rings.filter(r => r.age < r.dur);
+  for (const s of world.shocks) s.age += rdt * speed();
+  world.shocks = world.shocks.filter(s => s.age < s.dur);
+  for (const c of world.chains) c.age += rdt * speed();
+  world.chains = world.chains.filter(c => c.age < c.dur);
+  grade.danger += (grade.dangerTo - grade.danger) * (1 - Math.exp(-rdt * 5));
+  grade.kick = Math.max(0, grade.kick - rdt * 3.2);
+  grade.warm = Math.max(0, grade.warm - rdt * .55);
   shake = Math.max(0, shake - rdt * 2.6);
   FX.update(dt, rdt);
   // juice stains on the wall fade slowly
@@ -426,6 +452,8 @@ let stainFade = 0;
 function collide() {
   const list = [];
   for (const f of world.fruit) if (!f.gone && f.mode !== "held" && f.mode !== "wait" && !(f.delay > 0) && f.y > -S * 1.5 && f.y < H + S) list.push([f, f.size * .4, f.size * f.size]);
+  // the hanging bomb is a body too, one nothing can move: the fruit falling onto it roll off round it
+  for (const f of world.fruit) if (f.id === "BOMB" && f.mode === "held" && !f.gone) list.push([f, f.size * .42 * (f.drawScale || 1), 1e9]);
   for (const p of world.pieces) if (p.y > -S && p.y < H + S && p.age > OPEN_T) list.push([p, p.size * .3, p.size * p.size * .4]);
   for (let i = 0; i < list.length; i++) {
     const [a, ra, ma] = list[i];
@@ -453,8 +481,26 @@ function collide() {
 
 const MB_N = 2, MB_SHUTTER = .9 / 60;   // motion blur: trailing copies, and how much of a frame they cover
 let mbK = 0;
-function draw() {
+// A fruit's drawn scale on top of its size (cinematic pass, 2026-12-03), all in real time so it reads the same in slow
+// motion: `swell` eases towards `swellTarget` (the bomb grows a little on every tick and stays grown), a tick `kick`
+// (a quick rise, then a decaying wobble: overshoot and settle), and `prime` (the last moment before it goes: it
+// over-swells and trembles). A fruit that has none of these is drawn at 1. The FX kit reads it as f.drawScale.
+function fruitScale(f, rdt, now) {
+  if (f.swellTarget == null && f.kickT == null) return 1;
+  if (f.swell == null) f.swell = 1;
+  if (f.swellTarget != null) f.swell += (f.swellTarget - f.swell) * (1 - Math.exp(-rdt * 9));
+  let s = f.swell;
+  if (f.kickT != null) {
+    const t = now - f.kickT;
+    if (t < .06) s += f.kickA * Math.sin(t / .06 * Math.PI / 2);
+    else if (t < 1.2) s += f.kickA * Math.exp(-(t - .06) * 8) * Math.cos((t - .06) * 18);
+  }
+  if (f.primeT0 != null) { const p = Math.min(1, (now - f.primeT0) / f.primeDur); s += .3 * p * p; f.prime = p; }
+  return s;
+}
+function draw(rdt = 0) {
   mbK = MB_SHUTTER * timeScale;
+  const nowS = performance.now() / 1000;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.clearRect(0, 0, W, H);
   if (shake > 0) g.translate((Math.random() - .5) * 26 * shake, (Math.random() - .5) * 26 * shake);
@@ -484,27 +530,36 @@ function draw() {
   // soft shadows on the wall behind the fruit, offset down-right: they are in front of it
   for (const f of world.fruit) {
     if (f.delay > 0 || f.mode === "wait") continue;
-    shadowAt(f.x + S * .1, f.y + S * .16, f.size * .52);
+    f.drawScale = fruitScale(f, rdt, nowS);
+    shadowAt(f.x + S * .1, f.y + S * .16, f.size * .52 * f.drawScale);
   }
   for (const f of world.fruit) {
     if (f.delay > 0 || f.mode === "wait") continue;
     FX.auraBack(g, f);                       // a special fruit's halo, rays, light streak (fxkit.js)
     // the tumble (crossfaded frames), the air's rocking tilt, and the little pop as it comes out of the top
     const pk = f.popAge == null ? 1 : Math.min(1, f.popAge / .16), popS = pk >= 1 ? 1 : .35 + .65 * (1 + 2.2 * Math.pow(pk - 1, 3) + 1.2 * Math.pow(pk - 1, 2));
-    const frot = f.rot + (f.wobA ? Math.sin(f.ph) * f.wobA : 0);
+    const frot = f.rot + (f.wobA ? Math.sin(f.ph) * f.wobA : 0), ds = f.drawScale || 1;
+    // the primed bomb trembles where it hangs
+    const jx = f.prime ? (Math.random() - .5) * S * .035 * f.prime : 0, jy = f.prime ? (Math.random() - .5) * S * .035 * f.prime : 0;
     // motion blur (owner, 2026-11-18): faint copies trail the fruit along the distance it covers in one frame's
     // shutter (less in slow motion), tumble included, so a fast fall smears softly instead of stepping
     if (f.mode !== "held") {
       const gx = f.vx * mbK, gy = f.vy * mbK, gsn = (f.vs || 0) * mbK;
       if (gx * gx + gy * gy > 9) for (let i = MB_N; i >= 1; i--) {
         const u = i / MB_N;
-        drawFruit(g, f.id, "whole", f.spin - gsn * u, f.x - gx * u, f.y - gy * u, f.size * popS, frot, .3 * (1 - u) + .12, false, false);
+        drawFruit(g, f.id, "whole", f.spin - gsn * u, f.x - gx * u, f.y - gy * u, f.size * popS * ds, frot, .3 * (1 - u) + .12, false, false);
       }
     }
-    drawFruit(g, f.id, "whole", f.spin, f.x, f.y, f.size * popS, frot);
+    drawFruit(g, f.id, "whole", f.spin, f.x + jx, f.y + jy, f.size * popS * ds, frot);
+    if (f.flareT != null) {                  // the line lock: the fruit lit from inside in its own juice colour
+      const k = Math.max(0, 1 - (nowS - f.flareT) / .5);
+      if (k > 0) { g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = .55 * k; const r = f.size * ds * .62;
+        g.drawImage(FX.sprite.glow(f.flareCol), f.x - r, f.y - r, r * 2, r * 2); g.restore(); }
+    }
     FX.auraFront(g, f);                      // its twinkles, crackling arcs, spitting fuse
-    if (f.id.startsWith("PW")) badge(g, f.x, f.y + f.size * .05, "x" + f.id.slice(2), f.size * .42);
+    if (f.id.startsWith("PW")) badge(g, f.x, f.y + f.size * .05, "x" + f.id.slice(2), f.size * .42 * ds);
   }
+  drawChains();                              // the line lock's light joining a paying line, before the blade
   for (const b of world.bursts) drawSheet(b, b.img, FXMETA[b.key], false);
   // juice in flight: glossy lit drops stretched along their flight (the bomb's embers as streaks)
   FX.drawDrops(g, world.drops);
@@ -522,6 +577,7 @@ function draw() {
   g.restore();
   for (const b of world.blades) drawBlade(b);
   for (const b of world.booms) drawSheet(b, FXIMG.boom, FXMETA.boom, true);
+  drawShocks();                              // the blast's shockwaves (and the combo's), over the fireball
   FX.drawTop(g);                             // burst flares and rays, lightning
   for (const p of world.pops) drawPop(p);
   if (cam.cine > .01) {                      // the close-up's vignette, in screen space
@@ -530,7 +586,64 @@ function draw() {
     vg.addColorStop(0, "rgba(8,3,1,0)"); vg.addColorStop(1, `rgba(8,3,1,${(.6 * cam.cine).toFixed(3)})`);
     g.fillStyle = vg; g.fillRect(0, 0, W, H);
   }
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  FX.drawFore(g, { x: cam.x || W / 2, y: cam.y || H / 2, z: cam.ze || 1 });   // the out-of-focus lights near the lens
+  drawGrade();
   if (world.lens.length) { g.setTransform(DPR, 0, 0, DPR, 0, 0); drawLens(); }
+}
+// the danger vignette (red, breathing in on every bomb tick) and the warm afterglow of the blast, in screen space
+function drawGrade() {
+  const d = Math.min(1, grade.danger * .75 + grade.kick * .45), w = grade.warm;
+  if (d < .01 && w < .01) return;
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const R0 = Math.min(W, H) * .28, R1 = Math.hypot(W, H) * .62;
+  if (d >= .01) {
+    const vg = g.createRadialGradient(W / 2, H / 2, R0, W / 2, H / 2, R1);
+    vg.addColorStop(0, "rgba(90,0,0,0)"); vg.addColorStop(.6, `rgba(120,6,0,${(.3 * d).toFixed(3)})`); vg.addColorStop(1, `rgba(70,0,0,${(.78 * d).toFixed(3)})`);
+    g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  }
+  if (w >= .01) {
+    g.save(); g.globalCompositeOperation = "lighter";
+    const wg = g.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, R1);
+    wg.addColorStop(0, `rgba(255,150,60,${(.22 * w).toFixed(3)})`); wg.addColorStop(1, `rgba(255,90,20,${(.1 * w).toFixed(3)})`);
+    g.fillStyle = wg; g.fillRect(0, 0, W, H); g.restore();
+  }
+}
+// a shockwave: a bright front ring and, behind it, a dark band of pressure (the air pushed away from the blast)
+const shock = (x, y, r1, dur = .55, col = "#fff2c8", r0 = S * .3, delay = 0) => {
+  world.shocks.push({ x, y, r0, r1, dur, col, age: -delay, dark: false });
+  world.shocks.push({ x, y, r0, r1: r1 * 1.18, dur: dur * 1.3, col, age: -delay - .04, dark: true });
+};
+function drawShocks() {
+  for (const s of world.shocks) {
+    if (s.age < 0) continue;
+    const k = s.age / s.dur, e = 1 - (1 - k) ** 3, r = s.r0 + (s.r1 - s.r0) * e;
+    g.save();
+    if (s.dark) { g.globalAlpha = .32 * (1 - k); g.strokeStyle = "#1e0a02"; g.lineWidth = S * .55 * (1 - k) + 2; }
+    else { g.globalCompositeOperation = "lighter"; g.globalAlpha = .9 * (1 - k) ** 1.5; g.strokeStyle = s.col; g.lineWidth = S * .24 * (1 - k) + 2; }
+    g.beginPath(); g.arc(s.x, s.y, r, 0, Math.PI * 2); g.stroke();
+    if (!s.dark) { g.globalAlpha *= .8; g.strokeStyle = "#ffffff"; g.lineWidth = Math.max(1, S * .06 * (1 - k)); g.stroke(); }
+    g.restore();
+  }
+}
+// The line lock's chain: a cord of light from fruit to fruit of a paying line (following them as they drift), drawn
+// out from the first to the last as each one flares, then fading as the blade comes through.
+function drawChains() {
+  if (!world.chains.length) return;
+  g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = g.lineJoin = "round";
+  for (const c of world.chains) {
+    const pts = c.fruit.filter(Boolean).map(f => [f.x, f.y]);
+    if (pts.length < 2) continue;
+    const grow = Math.min(1, c.age / c.reach), fade = c.age > c.hold ? Math.max(0, 1 - (c.age - c.hold) / .25) : 1;
+    const n = (pts.length - 1) * grow, last = Math.floor(n), u = n - last;
+    const path = pts.slice(0, last + 1);
+    if (last < pts.length - 1) path.push([pts[last][0] + (pts[last + 1][0] - pts[last][0]) * u, pts[last][1] + (pts[last + 1][1] - pts[last][1]) * u]);
+    for (const [col, w, a] of [[c.col, S * .16, .3], [c.col, S * .07, .6], ["#ffffff", S * .022, .95]]) {
+      g.strokeStyle = col; g.lineWidth = w; g.globalAlpha = a * fade;
+      g.beginPath(); g.moveTo(path[0][0], path[0][1]); for (const q of path) g.lineTo(q[0], q[1]); g.stroke();
+    }
+  }
+  g.restore();
 }
 
 // one frame of an FX sheet (Blender renders packed by tools/pack_splash.py), sized, turned and faded
@@ -863,6 +976,10 @@ async function playWave(e) {
   if (e.frenzy && !state.skip) SFX.clack();
   const { fruits, blk, hang, through } = dropBoard(e);
   await hang;
+  // the wave reaches the board: a soft bloom of the room's light behind it
+  if (!state.skip) FX.glowFlash(W / 2, GY + 2 * S, e.frenzy ? "#ffae42" : "#ffe2a8", S * 6.5, .5, e.frenzy ? .22 : .3);
+  if (e.frenzy) { frenzyStats.waves = e.n + 1; frenzyStats.best = Math.max(frenzyStats.best, e.waveWin || 0);
+                  frenzyStats.peaches += (e.power || []).filter(p => p.kind === "mult").length; }
   if (e.bomb) {
     await bombWave(e, fruits, blk);
     return;
@@ -872,7 +989,7 @@ async function playWave(e) {
   if (sc.length >= 2 && !state.skip) starsCut = await starCinematic(sc, fruits);
   else if (sc.length) {
     SFX.chime(sc.length);
-    for (const [r, c] of sc) { const f = fruitAt(fruits, r, c); ring(f.x, f.y, "#ffd84a", S * .3, S * .8, .6, 6); FX.ping(f); }
+    for (const [r, c] of sc) { const f = fruitAt(fruits, r, c); ring(f.x, f.y, "#ffd84a", S * .3, S * .8, .6, 6); FX.ping(f); METERS.star(); }
   }
   // power fruit first: sliced, and their effect flies to the frenzy panel. Multiplier peaches are per wave
   // (owner, 2026-11-18): this wave's peaches add up on the panel and multiply this wave's lines only.
@@ -903,11 +1020,30 @@ async function playWave(e) {
   // the paying lines
   const glow = e.frenzy ? "#ffb347" : "#7fd4ff";
   const lineFruit = w => w.cells.map(([r, c]) => fruitAt(fruits, r, c));
+  // The line lock (cinematic pass, 2026-12-03; raters: "poor animations"): before the blade, each fruit of the line
+  // kicks and flares in its own juice colour one after another on a rising tick, and a cord of light joins them.
+  const lockLine = async (w, step) => {
+    if (state.skip || REDUCED) return;
+    const fr = lineFruit(w).filter(Boolean);
+    if (!fr.length) return;
+    const juiceOf = f => ((META.fruit[SPRITE(f.id)] || {}).juice) || "#ffe36b";
+    world.chains.push({ fruit: fr, col: juiceOf(fr[0]), age: 0, reach: fr.length * step / 1000 / speed(), hold: fr.length * step / 1000 / speed() + .3, dur: 2 });
+    for (let i = 0; i < fr.length; i++) {
+      const f = fr[i], now = performance.now() / 1000;
+      f.swellTarget = 1; f.kickT = now; f.kickA = .16; f.flareT = now; f.flareCol = juiceOf(f);
+      FX.lockOn(f, f.flareCol);
+      SFX.lockTick(i);
+      await sleep(step);
+    }
+  };
+  const heavy = w => w.count >= 4 || w.sym === "H1" || w.sym === "H2";
   const cutLine = async (w, overlap) => {
     const ends = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c) || cell(r, c));
     const mid = { x: (ends[0].x + ends[1].x) / 2, y: (ends[0].y + ends[1].y) / 2 };
     const cutting = slashLine(w.cells, glow);
+    METERS.line(e.combo > 1 || e.wins.length >= 3);
     await sleep(55);                                  // the next line starts while this blade is still out
+    if (heavy(w)) { hitStop(55); camPunch(.035); shake = Math.max(shake, .3); }   // a heavy cut lands: a few frames' freeze
     const e2 = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c));
     const px = e2.every(Boolean) ? (e2[0].x + e2[1].x) / 2 : mid.x, py = e2.every(Boolean) ? (e2[0].y + e2[1].y) / 2 : mid.y;
     pop(px, py - S * .2, fmt(fromHundredths(w.win)), "#ffe36b", Math.max(22, S * .3), 1.2, 40);
@@ -927,13 +1063,16 @@ async function playWave(e) {
     if (solo) {
       for (let i = 0; i < e.wins.length; i++) {
         camFocus(lineFruit(e.wins[i]));
-        await sleep(i ? 380 : 480);                   // let the camera settle on the line
+        await sleep(i ? 300 : 400);                   // let the camera settle on the line
+        await lockLine(e.wins[i], 75);                // each fruit picked out, then the blade
         await cutLine(e.wins[i]);
         await sleep(220);                             // hold on the juice in slow motion
       }
     } else {
       camFocus(e.wins.flatMap(lineFruit));
-      await sleep(e.frenzy ? 240 : 380);
+      await sleep(e.frenzy ? 160 : 300);
+      // every paying line picked out at once (each line's fruit one after another), then the blades
+      await Promise.all(e.wins.map(w => lockLine(w, e.frenzy ? 40 : 55)));
       const cuts = [];
       for (const w of e.wins) cuts.push(await cutLine(w, true));
       await Promise.all(cuts);
@@ -949,6 +1088,12 @@ async function playWave(e) {
   if (e.combo > 1) {
     pop(W / 2, GY - S * .05, `${e.wins.length} ${T("LINE COMBO")}  x${e.combo}`, "#ff9a3c", Math.max(26, S * .34), 1.4, 20);
     SFX.combo(e.combo, e.wins.length);
+    // the combo lands (cinematic pass): a ring of light out of the board, a punch, a thump
+    if (!state.skip) {
+      shock(W / 2, GY + 2 * S, S * (e.combo > 2 ? 4.6 : 3.6), .55, e.combo > 2 ? "#ff7ab0" : "#ffb347", S * .4);
+      FX.glowFlash(W / 2, GY + 2 * S, e.combo > 2 ? "#ff7ab0" : "#ffb347", S * 5, .45, .35);
+      camPunch(e.combo > 2 ? .06 : .04); shake = Math.max(shake, e.combo > 2 ? .55 : .4);
+    }
   }
   if (wm > 0) {                                       // the peaches either multiplied this wave's lines or fizzled
     if (e.wins.length) {
@@ -994,7 +1139,8 @@ async function starCinematic(sc, fruits) {
   const gaps = big ? [620, 470, 360, 280, 230, 200] : [640, 520];
   for (let i = 0; i < stars.length; i++) {
     const f = stars[i];
-    SFX.heartbeat(i); SFX.starPing(i);
+    SFX.heartbeat(i); SFX.starPing(i); METERS.star();
+    f.swellTarget = 1; f.kickT = performance.now() / 1000; f.kickA = .14;   // each star jumps as it lights its slot
     ring(f.x, f.y, "#ffd84a", S * .25, S * (1 + i * .15), .8, 8);
     FX.ping(f); FX.sparkle(f.x, f.y, "#ffe27a", 10);
     shake = Math.min(.45, .08 + i * .07);
@@ -1013,6 +1159,9 @@ async function starCinematic(sc, fruits) {
   fl.style.transition = "none"; fl.style.opacity = ".85";
   requestAnimationFrame(() => { fl.style.transition = "opacity .6s ease-out"; fl.style.opacity = "0"; });
   SFX.impact(); SFX.taiko(); shake = .8;
+  hitStop(70); camPunch(.06);
+  { const cx = stars.reduce((a, f) => a + f.x, 0) / stars.length, cy = stars.reduce((a, f) => a + f.y, 0) / stars.length;
+    shock(cx, cy, S * 5, .6, "#ffe27a", S * .5); }
   stars.forEach((f, i) => {
     swipe(f.x - S * .7, f.y - S * .7, f.x + S * .7, f.y + S * .7, 90, "#ffd84a", 20);
     setTimeout(() => { slice(f, 1, 1); ring(f.x, f.y, "#fff2b0", S * .2, S * 1.6, .7, 12); }, (30 + i * 25) / speed());
@@ -1042,13 +1191,34 @@ function sideFruit(e) {
   });
 }
 
+// One tick of the bomb's tension beat (cinematic pass, 2026-12-03; owner: "while ticking it should swell and pulse,
+// expand a little with each tick"): it kicks up and settles a little bigger than before, its red glow flares and runs
+// hotter, the fuse throws a burst of sparks, the red vignette breathes in, the frame thumps and punches in a touch.
+function bombTick(b, i, n) {
+  const k = (i + 1) / n, now = performance.now() / 1000;
+  b.swellTarget = 1 + .05 * (i + 1);                 // ends ~25% bigger than it fell in
+  b.kickA = .1 + .06 * k; b.kickT = now; b.tickAt = now;
+  b.heat = k;
+  SFX.heartbeat(i); SFX.bombTick(i);
+  FX.fuseBurst(b, 10 + i * 4);
+  ring(b.x, b.y, "#ff3b2b", b.size * .45 * b.swellTarget, S * (1.05 + i * .25), .7, 8 + i * 2);
+  grade.dangerTo = .25 + .6 * k; grade.kick = 1;
+  shake = Math.min(.45, .07 + i * .08);
+  camPunch(.02 + .012 * i);
+  METERS.tick();
+}
 async function bombWave(e, fruits, blk) {
   const [r, c] = e.bomb, b = fruitAt(fruits, r, c);
   SFX.fuse();
   // Cinematic (owner, 2026-11-18): the bomb falls in the formation in place of a fruit; time nearly stops and
-  // the camera glides in on it while the fuse fizzes, its red glow pulsing faster on each heartbeat, the music
-  // drains away to a beat of silence - then the blade catches it and it goes off. Skip plays the short version.
+  // the camera glides in on it while the fuse fizzes; it swells and pulses on every heartbeat, faster and faster,
+  // the music drains away to a beat of silence while it over-swells, trembling white-hot - then the blade catches it
+  // and it goes off. Skip plays the short version.
   const cine = !state.skip;
+  b.swell = 1; b.swellTarget = 1;
+  // it hangs where it reached the board (held: no more falling, a slow turn) - in the frenzy the waves fall fast
+  // enough that, left to fall while the camera glides in, it was under the HUD bar by its first tick (QA, 2026-12-03)
+  b.mode = "held"; b.vx = b.vy = 0; b.vr *= .3; b.vs = Math.sign(b.vs || 1) * .45;
   if (cine) {
     SFX.slowIn(); SFX.music.duck(.3, 700);
     SFX.music.cue("tension", { on: true });
@@ -1056,35 +1226,39 @@ async function bombWave(e, fruits, blk) {
     cam.maxZ = 1.85;
     camFocus([b]);
     await sleep(620);                                 // the camera settles on the bomb
-    const gaps = [520, 400, 300, 230];
+    const gaps = [560, 440, 340, 260, 200];
     for (let i = 0; i < gaps.length; i++) {
-      SFX.heartbeat(i);
-      ring(b.x, b.y, "#ff3b2b", S * .25, S * (1 + i * .25), .7, 8 + i * 2);
-      FX.sparkle(b.x + b.size * .2, b.y - b.size * .45, "#ffb347", 8 + i * 3);
-      shake = Math.min(.4, .06 + i * .08);
+      bombTick(b, i, gaps.length);
       if (i === 1) SFX.riser();
       await sleep(gaps[i]);
     }
     SFX.music.duck(0, 250); SFX.music.cue("tension", { on: false });
-    await sleep(300);                                 // a beat of silence...
+    b.primeT0 = performance.now() / 1000; b.primeDur = .34 / speed(); b.heat = 1;   // a beat of silence: it primes...
+    grade.dangerTo = 1; SFX.bombPrime();
+    await sleep(340);
   } else {
-    for (let i = 0; i < 2; i++) { ring(b.x, b.y, "#ff3b2b", S * .2, S * .9, .35, 7); await sleep(170); }
+    for (let i = 0; i < 2; i++) { bombTick(b, i + 3, 5); await sleep(170); }
   }
   await swipe(b.x - S * 1.4, b.y - S * .3, b.x + S * .1, b.y + S * .05, 140, "#ff8a7a", 16);
-  const p = { x: b.x, y: b.y };
+  const p = { x: b.x, y: b.y }, big = b.size * (b.drawScale || 1);
   b.gone = true;
-  if (cine) {                                         // ...and back out with the blast
-    cam.maxZ = 1.6; camFocus(null); SFX.slowOut();
+  grade.dangerTo = 0; grade.danger *= .3; grade.kick = 0; grade.warm = 1;
+  if (cine) {                                         // ...and back out with the blast: a fast release, a punch
+    cam.maxZ = 1.6; cam.fast = true; camFocus(null); SFX.slowOut();
     tweenTime(1, 260);
   }
+  hitStop(80);
+  camPunch(.08);
   SFX.boom(); SFX.impact(); SFX.music.cue("bomb");
-  const fl = $("flash");
+  const fl = $("flash");                              // a short white-out: the shockwaves read through it by 150 ms
   fl.style.transition = "none"; fl.style.opacity = "1";
-  requestAnimationFrame(() => { fl.style.transition = "opacity .7s ease-out"; fl.style.opacity = "0"; });
-  shake = 1;
+  requestAnimationFrame(() => { fl.style.transition = "opacity .38s cubic-bezier(.2,.7,.3,1)"; fl.style.opacity = "0"; });
+  shake = 1.2;
   ring(p.x, p.y, "#fff", S * .3, S * 4, .7, 26);
   ring(p.x, p.y, "#ffb347", S * .2, S * 3, .55, 16);
-  world.booms.push({ x: p.x, y: p.y - S * .3, size: S * 5.4, t: 0, dur: 1.15, smoke: true });
+  shock(p.x, p.y, S * 5.5, .6, "#fff2c8", big * .4);
+  shock(p.x, p.y, S * 8, .9, "#ffb347", big * .4, .08);
+  world.booms.push({ x: p.x, y: p.y - S * .3, size: S * 6.2, t: 0, dur: 1.2, smoke: true });
   FX.boom(p.x, p.y);
   for (let i = 0; i < 40; i++) {           // embers: hot sparks thrown out and falling
     const a = Math.random() * Math.PI * 2, v = 300 + Math.random() * 900;
@@ -1116,12 +1290,34 @@ async function bombWave(e, fruits, blk) {
 
 /* ---------------------------------------------------------------- frenzy */
 let frenzyWin = 0;
+// what the frenzy did, for the summary line under the total win (cinematic pass): waves survived, multiplier
+// peaches sliced, the best single wave (hundredths of the bet, as the events carry it)
+const frenzyStats = { waves: 0, peaches: 0, best: 0, xtreme: false };
+// A katana stroke across the whole screen with a flash behind it: the cut into the frenzy and back out of it
+async function slashWipe(col = "#ffd84a") {
+  if (state.skip || REDUCED) return;
+  SFX.swordDraw(); SFX.swoosh();
+  const y0 = H * (.78 + Math.random() * .1), y1 = H * (.12 + Math.random() * .1);
+  const w = swipe(-S * 1.5, y0, W + S * 1.5, y1, 230, col, Math.max(26, S * .32));
+  setTimeout(() => {
+    const fl = $("flash");
+    fl.style.transition = "none"; fl.style.opacity = ".7";
+    requestAnimationFrame(() => { fl.style.transition = "opacity .5s ease-out"; fl.style.opacity = "0"; });
+    shake = Math.max(shake, .5); camPunch(.05);
+    shock(W / 2, H / 2, Math.hypot(W, H) * .6, .55, col, S * .5);
+  }, 150 / speed());
+  await w;
+  await sleep(160);
+}
 async function frenzyStart(e) {
   state.frenzy = true;
   frenzyWin = 0;
+  Object.assign(frenzyStats, { waves: 0, peaches: 0, best: 0, xtreme: !!e.xtreme });
+  METERS.wave(1, e.maxWaves || 50);
   SFX.gong(); SFX.taiko();
   SFX.music.cue("bonusStart");
   setTimeout(() => SFX.music.play("frenzy", 2.6), 600);
+  await slashWipe(e.xtreme ? "#ff6ab0" : "#ffd84a");
   await bonusIntro(e);
   document.body.classList.add("frenzy");
   document.body.classList.toggle("xf", !!e.xtreme);
@@ -1198,6 +1394,7 @@ function bonusIntro(e) {
 async function frenzyEnd(e) {
   if (e.reason !== "bomb") { banner(T("ALL 50 WAVES!"), ""); await sleep(1400); hideBanner(); }
   await sleep(300);
+  await slashWipe("#ffe9a8");                         // the cut back out of the frenzy
   state.frenzy = false;
   state.hadFrenzy = true;
   SFX.music.cue("bonusEnd");
@@ -1244,6 +1441,57 @@ async function finale(e) {
 function frost() { $("frost").style.opacity = "1"; }
 function frostOff() { $("frost").style.opacity = "0"; }
 
+/* ---------------------------------------------------------------- the meters on the wall */
+// (Cinematic pass, 2026-12-03; Engine raters: "limited gameplay depth".) What the math already does, made visible:
+//   star collector  base game: a slot lights for each golden star fruit in the wave; three = Fruit Frenzy
+//   combo ladder    a drop for each line sliced this wave; x2 at 3 lines, x3 at 5 (the math's combo)
+//   wave track      frenzy: wave n of 50 on a rail to the Gold Melon
+//   bomb gauge      frenzy: the wave's real bomb chance (the event's bombChance, to its 20% cap); frost grapes ice it
+// Only classes and two custom properties change (cine.css draws them); nothing here animates at idle.
+const METERS = (() => {
+  const q = id => document.getElementById(id);
+  const bump = el => { if (!el) return; el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
+  let stars = 0, lines = 0, coolT = 0;
+  return {
+    resetWave() {
+      stars = 0; lines = 0;
+      const st = q("mStars"), cb = q("mCombo");
+      if (st) { st.classList.remove("full"); st.querySelectorAll(".mpips i").forEach(i => i.classList.remove("on")); }
+      if (cb) { cb.classList.remove("x2", "x3"); cb.querySelectorAll(".mpips i").forEach(i => i.classList.remove("on")); }
+    },
+    star() {
+      const st = q("mStars"); if (!st) return;
+      const pips = st.querySelectorAll(".mpips i");
+      if (stars < pips.length) pips[stars].classList.add("on");
+      stars++;
+      if (stars >= 3) st.classList.add("full");
+      bump(st);
+    },
+    line(combo) {
+      const cb = q("mCombo"); if (!cb) return;
+      const pips = cb.querySelectorAll(".mpips i");
+      if (lines < pips.length) pips[lines].classList.add("on");
+      lines++;
+      bump(cb);
+      if (combo) { cb.classList.toggle("x2", lines >= 3 && lines < 5); cb.classList.toggle("x3", lines >= 5); }
+    },
+    wave(n, max) {
+      const n2 = q("mWaveN"), w = q("mWave"); if (!w) return;
+      n2.textContent = n;
+      w.querySelector("small").textContent = "/" + max;
+      w.style.setProperty("--p", Math.max(.02, Math.min(1, n / max)).toFixed(3));
+    },
+    heat(p, reset = false) {
+      const h = q("mHeat"); if (!h) return;
+      q("mHeatP").textContent = (+(p * 100).toFixed(1)) + "%";
+      h.style.setProperty("--c", (1 - Math.max(.04, Math.min(1, p / .2))).toFixed(3));
+      h.classList.toggle("hot", p >= .12);
+      if (reset) { h.classList.add("cool"); bump(h); clearTimeout(coolT); coolT = setTimeout(() => h.classList.remove("cool"), 1600 / speed()); }
+    },
+    tick() { const h = q("mHeat"); if (!h) return; h.classList.remove("tick"); void h.offsetWidth; h.classList.add("tick"); },
+  };
+})();
+
 /* ---------------------------------------------------------------- side panels */
 function paintFs(done, total, mult, bombP) {
   const m = $("fsMult"), was = m.dataset.v;
@@ -1253,8 +1501,9 @@ function paintFs(done, total, mult, bombP) {
   setBomb(bombP);
 }
 function setBomb(p, reset = false) {
+  METERS.heat(p, reset);                    // (the bomb gauge, cinematic pass)
   const el = $("fsBomb");
-  if (!el) return;                          // (the bomb chance is no longer shown on the wall)
+  if (!el) return;                          // (the bomb chance is no longer shown on the wall's counter)
   el.innerHTML = numeralRowWhite(Math.round(p * 100) + "%");
   el.classList.toggle("hot", p >= .15);
   el.classList.toggle("cool", reset);
@@ -1268,8 +1517,10 @@ function paintMult(v, bump = false) {
   if (bump) { m.classList.remove("bump"); void m.offsetWidth; m.classList.add("bump"); }
 }
 function setWave(e) {
+  METERS.resetWave();
   if (!e.frenzy) { frostOff(); return; }
   paintFs(e.n + 1, e.maxWaves || 50, 1, e.bombChance || 0);   // the multiplier is this wave's peaches only
+  METERS.wave(e.n + 1, e.maxWaves || 50);
 }
 function setCombo(e) {
   if (e.frenzy) {
@@ -1380,7 +1631,9 @@ async function runRound(rnd) {
   const hadFrenzy = !!state.hadFrenzy;
   state.hadFrenzy = false;
   const stake = rnd.amount || bet();
-  if (payout > 0 && (hadFrenzy || payout > OVER_BOARD_AT * stake)) await totalWinScreen(payout, { total: hadFrenzy });
+  const summary = hadFrenzy ? [[T("Waves"), String(frenzyStats.waves)], [T("Peaches"), String(frenzyStats.peaches)],
+                               [T("Best wave"), fmt(fromHundredths(frenzyStats.best))]] : null;
+  if (payout > 0 && (hadFrenzy || payout > OVER_BOARD_AT * stake)) await totalWinScreen(payout, { total: hadFrenzy, summary });
   try { await RGS.endRound(); } catch (err) { handleError(err); }
   showBalance(RGS.state.balance);
   state.playing = false; state.skip = false;
@@ -1717,7 +1970,10 @@ const SFX = (() => {
   const ensure = () => {
     if (ac) return ac;
     try {
-      ac = new (window.AudioContext || window.webkitAudioContext)();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      // a phone runs its audio at 32 kHz: every decoded effect and synthesised note is a third smaller than at 48
+      if (PHONE) { try { ac = new AC({ sampleRate: 32000 }); } catch (e) { ac = null; } }
+      if (!ac) ac = new AC();
       out = ac.createGain(); out.gain.value = sv; out.connect(ac.destination);
       noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -1728,7 +1984,8 @@ const SFX = (() => {
     if (!ensure() || sv <= 0) return;
     const now = ac.currentTime + t, s = ac.createBufferSource(), f = ac.createBiquadFilter(), gn = ac.createGain();
     s.buffer = noiseBuf; f.type = type; f.Q.value = q;
-    f.frequency.setValueAtTime(f0, now); f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), now + dur);
+    const ny = ac.sampleRate / 2 - 50;           // (the phone's 32 kHz context tops out at 16 kHz)
+    f.frequency.setValueAtTime(Math.min(ny, f0), now); f.frequency.exponentialRampToValueAtTime(Math.min(ny, Math.max(30, f1)), now + dur);
     gn.gain.setValueAtTime(0.0001, now); gn.gain.exponentialRampToValueAtTime(gain, now + Math.min(.02, dur / 4)); gn.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     s.connect(f); f.connect(gn); gn.connect(out); s.start(now, Math.random() * .5); s.stop(now + dur + .05);
   };
@@ -1743,13 +2000,20 @@ const SFX = (() => {
   // other than the last one and nudges its pitch, so a burst of slices never sounds like one sample.
   const bank = {}, lastTake = {};
   let manifest = null;
+  // on a phone a stereo effect is folded to mono as it decodes (half the memory; a phone's speaker is all but mono)
+  function mono(buf) {
+    if (!PHONE || !buf || buf.numberOfChannels < 2) return buf;
+    const m = ac.createBuffer(1, buf.length, buf.sampleRate), d = m.getChannelData(0), L = buf.getChannelData(0), R = buf.getChannelData(1);
+    for (let i = 0; i < d.length; i++) d[i] = (L[i] + R[i]) * .5;
+    return m;
+  }
   async function loadBank(only = null) {
     if (!ensure()) return;
     if (!manifest) { try { manifest = await (await fetch("assets/sfx/sfx.json")).json(); } catch (e) { return; } }
     await Promise.all(Object.entries(manifest).filter(([name]) => (only ? only.includes(name) : true) && !bank[name]).map(async ([name, m]) => {
       bank[name] = { bufs: [], vol: 0 };          // (claimed: a second load never decodes it twice)
       const bufs = await Promise.all(m.files.map(async f => {
-        try { return await ac.decodeAudioData(await (await fetch("assets/" + f)).arrayBuffer()); } catch (e) { return null; }
+        try { return mono(await ac.decodeAudioData(await (await fetch("assets/" + f)).arrayBuffer())); } catch (e) { return null; }
       }));
       bank[name] = { bufs: bufs.filter(Boolean), vol: m.vol == null ? 1 : m.vol };
     }));
@@ -1787,12 +2051,13 @@ const SFX = (() => {
     let instIn = null, verbIn = null, pad = null;
     const bufs = {}, kotoCache = {}, bellCache = {};
     const PENTA = { minor: [0, 3, 5, 7, 10], major: [0, 2, 4, 7, 9] };
+    const lpTop = () => Math.min(20000, ac.sampleRate / 2 - 50);   // open = 20 kHz, or the phone's 16 kHz ceiling
     const graph = () => {
       if (bus || !ensure()) return !!bus;
       bus = ac.createGain(); bus.gain.value = mv; bus.connect(ac.destination);
       swellG = ac.createGain(); swellG.gain.value = 1; swellG.connect(bus);
       // the loop: low-pass (open) -> duck -> swell -> bus
-      lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 20000; lp.Q.value = .5;
+      lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = lpTop(); lp.Q.value = .5;
       duckG = ac.createGain(); duckG.gain.value = 1;
       lp.connect(duckG); duckG.connect(swellG);
       // the stingers: a little body EQ, straight to the bus (never ducked), and a send into the hall
@@ -1927,14 +2192,47 @@ const SFX = (() => {
     }
     const load = () => loading || (loading = (async () => {
       try { meta = await (await fetch("assets/music/music.json")).json(); } catch (e) { meta = {}; }
-      await Promise.all(["base", "frenzy"].map(async n => {
+      if (!PHONE) await Promise.all(["base", "frenzy"].map(async n => {   // (a phone streams them: see playStream)
         try { bufs[n] = await ac.decodeAudioData(await (await fetch(`assets/music/${n}.ogg`)).arrayBuffer()); } catch (e) { /* none */ }
       }));
       prewarm("base");
     })());
+    // The phone tier: the two loops are streamed through one <audio> element into the same graph (a decoded 2.5-min
+    // stereo loop is ~55 MB of float samples; the pair were most of the 176 MB of audio the iPhone 12 profile held).
+    // One element, one MediaElementSource, so a change of loop fades the element down, swaps its source and fades up.
+    // iOS only lets media start from a press: any later press restarts a loop that should be playing and is not.
+    let stream = null;
+    function streamEl() {
+      if (stream) return stream;
+      const el = new Audio();
+      el.loop = true; el.preload = "auto"; el.setAttribute("playsinline", "");
+      const g = ac.createGain(); g.gain.value = 0;
+      try { ac.createMediaElementSource(el).connect(g); g.connect(lp); } catch (e) { /* (no graph: plays straight out) */ }
+      stream = { el, g };
+      const kick = () => { if (cur && cur.stream && el.paused && mv > 0) el.play().catch(() => {}); };
+      for (const ev of ["pointerup", "touchend", "click", "keydown"]) addEventListener(ev, kick, { capture: true, passive: true });
+      return stream;
+    }
+    async function playStream(name, fade) {
+      const { el, g } = streamEl();
+      if (cur && cur.name === name) return;
+      const out = cur ? fade / 2 : 0, t = ac.currentTime;
+      if (cur) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + out); }
+      cur = { name, stream: true, t0: t + out };
+      if (out) await new Promise(r => setTimeout(r, out * 1000));
+      if (want !== name) return;
+      el.src = `assets/music/${name}.ogg`;
+      const t1 = ac.currentTime;
+      g.gain.cancelScheduledValues(t1); g.gain.setValueAtTime(0, t1); g.gain.linearRampToValueAtTime(1, t1 + fade / 2);
+      cur.t0 = t1;
+      el.play().then(() => { if (cur && cur.name === name) cur.t0 = ac.currentTime - el.currentTime; }).catch(() => { /* (waits for a press) */ });
+      prewarm(name);
+    }
     async function play(name, fade = 2.2) {
       want = name;
       if (!graph()) return;
+      // (on a phone the loop starts at once, inside the press that asked for it - iOS will not start it later)
+      if (PHONE) { load(); if (!(cur && cur.name === name)) await playStream(name, fade); return; }
       await load();
       if (want !== name || !bufs[name] || (cur && cur.name === name)) return;
       const t = ac.currentTime + .05;
@@ -1949,7 +2247,7 @@ const SFX = (() => {
     function duck(level, ms = 600) {             // 1 = open; lower = quieter and a little darker (never muffled)
       if (!bus) return;
       const t = ac.currentTime, d = Math.max(.03, ms / 1000 / speed());
-      for (const [p, v] of [[duckG.gain, Math.max(0, level)], [lp.frequency, level >= .99 ? 20000 : 2200 + 15000 * level * level]]) {
+      for (const [p, v] of [[duckG.gain, Math.max(0, level)], [lp.frequency, level >= .99 ? lpTop() : Math.min(lpTop(), 2200 + 15000 * level * level)]]) {
         p.cancelScheduledValues(t); p.setValueAtTime(p.value, t); p.linearRampToValueAtTime(v, t + d);
       }
     }
@@ -2010,6 +2308,7 @@ const SFX = (() => {
         }
         case "bomb": {                           // the music stumbles like a tape stopping, then comes back
           if (!cur) break;
+          if (!cur.src) { duck(.2, 120); setTimeout(() => duck(1, 1600), 900); break; }   // (a streamed loop: a hard duck)
           const t = ac.currentTime, r = cur.src.playbackRate;
           r.cancelScheduledValues(t); r.setValueAtTime(1, t); r.linearRampToValueAtTime(.5, t + .45); r.linearRampToValueAtTime(1, t + 2.2);
           cur.t0 += .45 * .25 + 1.75 * .25;      // the time it lost while slowed: keeps the beat grid true
@@ -2091,6 +2390,14 @@ const SFX = (() => {
       if (sample("frost")) return; noise(.6, 6000, 9000, 4, .2, "highpass"); [2637, 3136, 3520].forEach((f, i) => tone(f, .5, .05, "sine", i * .07)); },
     fuse() {
       if (sample("fuse", { jitter: 0 })) return; noise(.6, 5000, 7000, 6, .12, "bandpass"); },
+    // the bomb's tick (cinematic pass): a hard metal click over a low thump, a step higher every tick
+    bombTick(i = 0) {
+      const j = 1 + i * .07;
+      tone(1900 * j, .045, .16, "square", 0, .92); noise(.03, 6500, 4000, 2, .3); tone(82, .22, .45, "sine", 0, .6); },
+    // the last moment before it goes: a hiss rising to a scream, under the silence
+    bombPrime() { noise(.36, 1800, 9500, 1.6, .22, "highpass"); tone(240, .36, .07, "sawtooth", 0, 2.6); },
+    // the line lock: a bright wooden tick per fruit, a step up the scale each one
+    lockTick(i = 0) { const f = 880 * Math.pow(2, [0, 2, 4, 7, 9, 12][Math.min(i, 5)] / 12); tone(f, .09, .09, "triangle", 0, 1.01); tone(f * 2, .05, .04, "sine"); },
     boom() {
       if (sample("boom", { jitter: .02 })) return; noise(1.2, 900, 40, .6, 1.0, "lowpass"); tone(70, .8, .6, "sine", 0, .4); },
     fanfare() {
@@ -2112,7 +2419,7 @@ const SFX = (() => {
 // owner, 2026-11-17) - drawn on a small canvas over the button, on while a spin plays too.
 (function bonusFx() {
   const btn = $("bonusBtn"), cv = btn && btn.querySelector(".bfx");
-  if (!cv || REDUCED) return;
+  if (!cv || REDUCED || PHONE) return;              // (a phone: no second canvas, nothing ticking at idle)
   const cx = cv.getContext("2d");
   const bolts = [], stars = [];
   let next = .4, lastT = performance.now();
@@ -2425,7 +2732,8 @@ async function runReplay(rp) {
   try {
     const d = await RGS.replay(rp);
     state.bets = [Math.round(rp.amount * UNIT) || UNIT]; state.betIdx = 0;
-    $("replayStatus").textContent = `${T("Payout")}: ${(d.payoutMultiplier || 0).toFixed(2)}x · ${T("cost")} ${d.costMultiplier || 1}x`;
+    // (the owner's rule: the word "cost" never shows on screen)
+    $("replayStatus").textContent = `${T("Payout")}: ${(d.payoutMultiplier || 0).toFixed(2)}x · ${T("Price")} ${d.costMultiplier || 1}x`;
     $("replayPlay").hidden = false;
     $("replayPlay").onclick = async () => {
       SFX.unlock();

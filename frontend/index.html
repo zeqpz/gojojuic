@@ -5,6 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Juice Dojo</title>
 <link rel="icon" href="data:,">  <!-- (no favicon request: a 404 there would show in the console) -->
+<script>
+// The phone tier (2026-12-03, as the sister games: zeqpz/falcos, zeqpz/orleans, High Peaks). iOS Safari kills a page that
+// outgrows its memory, and every animating, blended, filtered or fixed full-screen element is a GPU layer at its layout
+// size x DPR^2. Measured on the iPhone 12 profile (390x664 at 3x, Falcos' mem_trace.js), this game held ~400 MB at the
+// board and ~530 MB at its bonus peak against the ~290 / ~405 MB the sister games pass Engine's iPhone 12 at.
+// window.MOBILE (html.mob): every iOS browser, touch phones and tablets, and the lobby's own word for it (device=mobile);
+// ?mobile=1 / ?mobile=0 force it either way (QA). A phone gets: the phone fruit sheets (assets/fruit/s), music streamed
+// through one <audio> element instead of decoded, effects in mono at 32 kHz, no filters / blend modes / idle CSS
+// animation, the scenery absolute instead of fixed, no second canvas (Bonus button sparkles, win-screen fruit rain).
+// Everything the game draws on its one fx canvas - the cinematic FX included - is the same on a phone.
+window.MOBILE = (() => {
+  const p = new URLSearchParams(location.search), q = p.get("mobile");
+  if (q === "1" || q === "0") return q === "1";
+  if (p.get("device") === "mobile") return true;
+  const ua = navigator.userAgent || "", touch = (navigator.maxTouchPoints || 0) > 1;
+  const ios = /iP(hone|od|ad)|CriOS|FxiOS|EdgiOS/.test(ua) || (/Macintosh/.test(ua) && touch) || (navigator.platform === "MacIntel" && touch);
+  const small = Math.min(screen.width || 9999, screen.height || 9999) <= 820;
+  return ios || (touch && (/Android|Mobi|Tablet|Silk|Kindle/i.test(ua) || small));
+})();
+document.documentElement.classList.toggle("mob", window.MOBILE);
+</script>
 <link rel="stylesheet" href="hud.css">
 <link rel="stylesheet" href="bonus.css">
 <link rel="stylesheet" href="win.css">
@@ -276,6 +297,7 @@
 </style>
 <link rel="stylesheet" href="fn.css">
 <link rel="stylesheet" href="fx.css">
+<link rel="stylesheet" href="cine.css">
 </head>
 <body>
 <div id="bg"><div id="bulbs" aria-hidden="true"></div></div>
@@ -289,6 +311,34 @@
   <div class="wcol right">
     <div class="wlbl"><span class="fnt white"><span class="fo">Multi</span><span class="ff" aria-hidden="true">Multi</span><span class="fs" aria-hidden="true">Multi</span></span></div>
     <div class="wnum" id="fsMult"></div>
+  </div>
+</div>
+<!-- the meters on the wall (cine.css, game.js METERS): what the math already does, made visible as it happens.
+     Base game: the star collector (3 golden star fruit in a wave start Fruit Frenzy) and the combo ladder (3 lines in a
+     wave x2, 5 lines x3). Fruit Frenzy: the wave track to the Gold Melon and the bomb gauge (this wave's real bomb
+     chance, which climbs wave by wave and frost grapes knock back). Under the fruit, so the juice flies over them. -->
+<div id="meters" aria-hidden="true">
+  <div class="mcol l">
+    <div class="meter stars" id="mStars">
+      <div class="mlbl" data-t="Star fruit">Star fruit</div>
+      <div class="mpips"><i></i><i></i><i></i></div>
+      <div class="msub"><b>3</b> <span data-t="= Fruit Frenzy">= Fruit Frenzy</span></div>
+    </div>
+    <div class="meter wave" id="mWave">
+      <div class="mlbl"><span data-t="Wave">Wave</span> <b id="mWaveN">1</b><small>/50</small></div>
+      <div class="mtrack"><i class="mfill"></i><i class="mmelon"></i></div>
+    </div>
+    <div class="meter heat" id="mHeat">
+      <div class="mlbl"><span data-t="Bomb chance">Bomb chance</span> <b id="mHeatP">3.5%</b></div>
+      <div class="mgauge"><i class="mhot"></i><i class="mcover"></i><i class="mbomb"></i></div>
+    </div>
+  </div>
+  <div class="mcol r">
+    <div class="meter combo" id="mCombo">
+      <div class="mlbl" data-t="Line combo">Line combo</div>
+      <div class="mpips five"><i></i><i></i><i class="k2"></i><i></i><i class="k3"></i></div>
+      <div class="msub ladder"><span class="x2">x2</span><span class="x3">x3</span></div>
+    </div>
   </div>
 </div>
 <canvas id="fx" class="layer"></canvas>

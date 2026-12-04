@@ -103,7 +103,7 @@ function hoverWin(host, reach, lag) {
 // its own frames.
 const RAIN_KINDS = ["H1", "H2", "H3", "H4", "L1", "L2", "L3", "L4", "SC", "PW2", "PW3", "PW5", "FRZ"];
 function startIconRain(host) {
-  if (REDUCED) return () => {};
+  if (REDUCED || window.MOBILE) return () => {};   // (the phone tier: no full-screen canvas of falling fruit)
   const layer = document.createElement("canvas");
   layer.className = "iconrain";
   host.prepend(layer);
@@ -212,12 +212,15 @@ const WIN_TIERS = [
 const TW_HEADS = [...WIN_TIERS.map(t => [t.art, t.label, t.fn]), ["win/total_win.webp", "Total win", "gold"]];
 const OVER_BOARD_AT = 10;   // a spin has to pay more than this many times the bet for the screen
 
-function totalWinScreen(amount, { total = true } = {}) {
+// summary (cinematic pass, 2026-12-03): [label, value] pairs shown under the figure (the frenzy's waves, peaches, best wave)
+function totalWinScreen(amount, { total = true, summary = null } = {}) {
   return new Promise(resolve => {
     const wrap = document.createElement("div");
     wrap.className = "totalwin";
     wrap.setAttribute("role", "dialog");
     wrap.setAttribute("aria-label", T("Win") + " " + fmt(amount));
+    const sum = summary && summary.length
+      ? `<div class="twsum">${summary.map(([l, v]) => `<span>${escHTML(l)} <b>${escHTML(v)}</b></span>`).join("")}</div>` : "";
     wrap.innerHTML =
       `<i class="twflash" aria-hidden="true"></i>` +
       `<div class="twin">` +
@@ -226,6 +229,7 @@ function totalWinScreen(amount, { total = true } = {}) {
           `<i class="twsheen" aria-hidden="true"></i>` +
         `</div>` +
         `<div class="twamount"><div class="twfig">${numeralRow(fmt(0))}</div></div>` +
+        sum +
       `</div>` +
       `<div class="twcont">${T("Click to continue")}</div>`;
     // the figure sits in the middle of the board
@@ -246,6 +250,8 @@ function totalWinScreen(amount, { total = true } = {}) {
     if (refit) refit.observe(wrap.querySelector(".twfig"));
     document.body.appendChild(wrap);
     const stopRain = startIconRain(wrap);
+    // light turning slowly behind everything (cine.css; hotter at each mark), under the fruit rain
+    if (!REDUCED && !window.MOBILE) { const rays = document.createElement("i"); rays.className = "twrays"; rays.setAttribute("aria-hidden", "true"); wrap.prepend(rays); }
     const step = (ms, fn) => setTimeout(fn, REDUCED ? 0 : ms / speed());
     let phase = 0, settled = REDUCED, done2 = false, holdTimer = null;
     const onKey = e => {
@@ -299,6 +305,7 @@ function totalWinScreen(amount, { total = true } = {}) {
       if (idx < 0) return;
       const t = tiers[idx];
       showArt(t.art, T(t.label));
+      wrap.classList.toggle("lvl1", idx === 1); wrap.classList.toggle("lvl2", idx >= 2);
       head.classList.remove("blank");
       head.classList.add("tier");
       wrap.setAttribute("aria-label", T(t.label) + " " + fmt(amount));
