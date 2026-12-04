@@ -77,6 +77,7 @@ function layout() {
     rs.setProperty("--wr", (W * .97 - cw) + "px");
     rs.setProperty("--wtop", Math.max(6, GY - S * .9) + "px");
   }
+  fitMeters();
 }
 const cell = (r, c) => ({ x: GX + (c + 0.5) * S, y: GY + (r + 0.5) * S });
 
@@ -328,6 +329,15 @@ function frame(now) {
 // speed (vt). A wave's fruit start at that speed above the screen, so they enter already falling, keep
 // their 4x4 shape through the board (their vt differ by a few %), then gravity takes over below it.
 const G = 2600;
+// The catch (owner, 2026-12-03): a formation with something to cut brakes onto its cells. Each fruit starts braking
+// once it is as far above its cell (cy) as the brake will carry it, so it comes to rest on the cell, then sinks on
+// at CATCH_V (times the wave's pace) until it is released.
+const CATCH_V = 140, CATCH_R = 9;
+function catchStep(f, dt) {
+  if (f.cy == null || f.rel) return;
+  if (!f.caught && f.y >= f.cy - Math.max(0, f.vy - f.hv) / CATCH_R) f.caught = true;
+  if (f.caught) f.vy = f.hv + (f.vy - f.hv) * Math.exp(-CATCH_R * dt);
+}
 function integrate(b, dt) {
   const gg = b.g || G, k = gg / (b.vt * b.vt);
   b.vy += (gg - k * b.vy * Math.abs(b.vy)) * dt;
@@ -364,6 +374,7 @@ function step(dt, rdt) {
     if (f.mode === "held") { f.rot += f.vr * rdt; f.spin += f.vs * rdt; continue; }
     if (f.delay > 0) { f.delay -= dt; continue; }
     integrate(f, dt);
+    catchStep(f, dt);
   }
   world.blocks = world.blocks.filter(b => b.state !== "gone");
   collide();
@@ -925,7 +936,7 @@ function fallTime(dy, v0, vt, g) {
   while (y < dy && t < 6) { v += (g - k * v * Math.abs(v)) * h; y += v * h; t += h; }
   return t;
 }
-function dropBoard(e) {
+function dropBoard(e, catchIt = false) {
   curWave++;
   const pace = Math.min(1.7, e.pace * (e.frenzy ? 1.1 : 1));
   const FALL = .9;   // overall fall speed: 10% slower (owner, 2026-11-18). Speeds scale by FALL, gravity by FALL^2
@@ -933,21 +944,27 @@ function dropBoard(e) {
   const jobs = (e.power || []).length + (e.wins || []).length + ((e.scatters || []).length >= 3 ? 1 : 0) + (e.bomb ? 2 : 0);
   const work = .1 + jobs * .08;
   const fruits = [];
-  // The 4x4 comes down as one loose, connected formation: every fruit spawns out of sight above the frame and
-  // falls in under its own gravity and drag, and its drop time is solved backwards so that at the cut it is on
-  // its own cell, give or take a few percent. The bottom row leaves first (it has furthest to go), the rows
-  // follow at whatever gaps that takes, so they stay stacked; a small jitter in place, speed, drift and tilt
-  // keeps it reading as real fruit, not a rigid block. (Owner, 2026-11-18: spawn above, more organized.)
+  // The 4x4 comes down as one square formation (owner, 2026-12-03: "closer together and more in a square while
+  // still falling somewhat dynamic"): every fruit spawns out of sight above the frame exactly one fall-length above
+  // its own cell, so the rows come in stacked as a block; they share one terminal speed while in formation, and a
+  // small jitter in place, speed, drift and tilt keeps it reading as real fruit. Each drop time is still solved
+  // backwards, so at the cut every fruit is on its own cell. Once released they fall at their own speeds again.
+  // A wave with something to cut is caught (catchIt): each fruit brakes onto its cell, the formation settles dead
+  // in the middle of the board and sinks on slowly (CATCH_V) while it is played, until releaseBoard() lets it go.
+  const reach = GY + 3.5 * S + S * .9 + S * .75 * 1.25;   // one fall-length: the bottom row from just above the frame
   for (let r = 3; r >= 0; r--) {
-    const rowJ = (Math.random() - .5) * S * .06;            // the row as a whole sags or leads a touch
+    const rowJ = (Math.random() - .5) * S * .03;            // the row as a whole sags or leads a touch
     for (const c of [0, 1, 2, 3]) {
       const id = e.board[r][c], p = cell(r, c), size = S * (SIZE[id] || 1) * FRUIT_SCALE;
       const light = (SIZE[id] || 1) < .95;
+      const ty = p.y + rowJ + (Math.random() - .5) * S * .04;
       const f = { id, r, c, wave: curWave, mode: "wait", g,
-                  vt: 1000 * Math.sqrt(SIZE[id] || 1) * pace * FALL * (.98 + Math.random() * .04),
-                  dropAt: 0, ty: p.y + rowJ + (Math.random() - .5) * S * .08,
-                  x0: p.x + (Math.random() - .5) * S * .06, y0: -size * .75 - S * .9,
-                  vx0: (Math.random() - .5) * 30 * FALL, v0: (115 + Math.random() * 30) * pace * FALL,
+                  vt: 1000 * pace * FALL * (.99 + Math.random() * .02),
+                  vtOwn: 1000 * Math.sqrt(SIZE[id] || 1) * pace * FALL * (.98 + Math.random() * .04),
+                  dropAt: 0, ty,
+                  x0: p.x + (Math.random() - .5) * S * .03, y0: ty - reach,
+                  vx0: (Math.random() - .5) * 12 * FALL, v0: (125 + Math.random() * 10) * pace * FALL,
+                  cy: catchIt ? ty : null, hv: CATCH_V * pace * FALL,
                   x: p.x, y: -S * 3, vx: 0, vy: 0,
                   // a calmer tumble (owner, 2026-11-18: the spin was hard on the eyes): slower turns, less rocking
                   rot: (Math.random() - .5) * .3, vr: (Math.random() - .5) * 1.1, spin: Math.random() * 7,
@@ -965,16 +982,30 @@ function dropBoard(e) {
   fruits.forEach((f, i) => { f.dropAt = cut - need[i]; delete f.ty; });
   SFX.throw();
   const blk = { fruits, released: false };
-  // the blade strikes as the formation reaches the board; the next wave waits until this one has mostly fallen away
-  return { fruits, blk, hang: untilSim(cut), through: untilSim(cut + work + .45 / (pace * FALL)) };
+  // the blade strikes as the formation reaches the board; the next wave waits until this one has mostly fallen away.
+  // `near`: a beat before it gets there, when the slow motion starts so the catch is already slow when it lands;
+  // `clear`: a released formation gets this long to fall away before the next one may come down on it.
+  return { fruits, blk, hang: untilSim(cut), near: untilSim(cut - .1), through: untilSim(cut + work + .45 / (pace * FALL)),
+           clear: () => untilSim(simClock + .3 / (pace * FALL)) };
 }
-function releaseOne(f) { f.rel = true; }
-function releaseBoard(fruits, blk) { blk.released = true; }   // (they fall on by themselves)
+function releaseOne(f) { f.rel = true; if (f.vtOwn) f.vt = f.vtOwn; }
+function releaseBoard(fruits, blk) { blk.released = true; for (const f of fruits) releaseOne(f); }   // (they fall on by themselves)
 
 async function playWave(e) {
   setWave(e);
   if (e.frenzy && !state.skip) SFX.clack();
-  const { fruits, blk, hang, through } = dropBoard(e);
+  // a wave with something to cut is caught on the board; the lines' slow motion starts a beat before it lands, so the
+  // formation is already slow as it settles dead in the middle (owner, 2026-12-03: "slow down more and catch earlier")
+  const sc0 = e.scatters || [];
+  const catchIt = !state.skip && !e.bomb && (e.wins.length > 0 || (e.power || []).length > 0 || sc0.length >= 2);
+  const slowTo = e.frenzy ? .3 : .1;
+  const { fruits, blk, hang, near, through, clear } = dropBoard(e, catchIt);
+  if (catchIt && e.wins.length && sc0.length < 2) {
+    await near;
+    tweenTime(slowTo, 300);
+    if (!e.frenzy) SFX.slowIn();
+    SFX.music.duck(e.frenzy ? .75 : .5, 500);
+  }
   await hang;
   // the wave reaches the board: a soft bloom of the room's light behind it
   if (!state.skip) FX.glowFlash(W / 2, GY + 2 * S, e.frenzy ? "#ffae42" : "#ffe2a8", S * 6.5, .5, e.frenzy ? .22 : .3);
@@ -989,7 +1020,7 @@ async function playWave(e) {
   if (sc.length >= 2 && !state.skip) starsCut = await starCinematic(sc, fruits);
   else if (sc.length) {
     SFX.chime(sc.length);
-    for (const [r, c] of sc) { const f = fruitAt(fruits, r, c); ring(f.x, f.y, "#ffd84a", S * .3, S * .8, .6, 6); FX.ping(f); METERS.star(); }
+    for (const [r, c] of sc) { const f = fruitAt(fruits, r, c); ring(f.x, f.y, "#ffd84a", S * .3, S * .8, .6, 6); FX.ping(f); }
   }
   // power fruit first: sliced, and their effect flies to the frenzy panel. Multiplier peaches are per wave
   // (owner, 2026-11-18): this wave's peaches add up on the panel and multiply this wave's lines only.
@@ -1041,7 +1072,6 @@ async function playWave(e) {
     const ends = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c) || cell(r, c));
     const mid = { x: (ends[0].x + ends[1].x) / 2, y: (ends[0].y + ends[1].y) / 2 };
     const cutting = slashLine(w.cells, glow);
-    METERS.line(e.combo > 1 || e.wins.length >= 3);
     await sleep(55);                                  // the next line starts while this blade is still out
     if (heavy(w)) { hitStop(55); camPunch(.035); shake = Math.max(shake, .3); }   // a heavy cut lands: a few frames' freeze
     const e2 = [w.cells[0], w.cells[w.cells.length - 1]].map(([r, c]) => fruitAt(fruits, r, c));
@@ -1057,9 +1087,11 @@ async function playWave(e) {
   const cine = e.wins.length && !state.skip;
   if (cine) {
     const solo = !e.frenzy && e.wins.length <= 3;
-    tweenTime(e.frenzy ? .45 : .2, 300);
-    if (!e.frenzy) SFX.slowIn();
-    SFX.music.duck(e.frenzy ? .75 : .5, 500);
+    if (timeScale > slowTo + .05) {                   // (not already slowed as it landed: after the star close-up)
+      tweenTime(slowTo, 300);
+      if (!e.frenzy) SFX.slowIn();
+      SFX.music.duck(e.frenzy ? .75 : .5, 500);
+    }
     if (solo) {
       for (let i = 0; i < e.wins.length; i++) {
         camFocus(lineFruit(e.wins[i]));
@@ -1117,6 +1149,7 @@ async function playWave(e) {
   setCombo(e);
   releaseBoard(fruits, blk);                          // the rest drop out one at a time
   await through;                                      // the next wave can start falling in behind this one
+  if (catchIt) await clear();                         // (a caught formation leaves from the middle: give it room)
   if (e.side && e.side.length) sideFruit(e);
   await sleep(e.frenzy ? 20 : 80);
 }
@@ -1139,7 +1172,7 @@ async function starCinematic(sc, fruits) {
   const gaps = big ? [620, 470, 360, 280, 230, 200] : [640, 520];
   for (let i = 0; i < stars.length; i++) {
     const f = stars[i];
-    SFX.heartbeat(i); SFX.starPing(i); METERS.star();
+    SFX.heartbeat(i); SFX.starPing(i);
     f.swellTarget = 1; f.kickT = performance.now() / 1000; f.kickA = .14;   // each star jumps as it lights its slot
     ring(f.x, f.y, "#ffd84a", S * .25, S * (1 + i * .15), .8, 8);
     FX.ping(f); FX.sparkle(f.x, f.y, "#ffe27a", 10);
@@ -1321,6 +1354,7 @@ async function frenzyStart(e) {
   await bonusIntro(e);
   document.body.classList.add("frenzy");
   document.body.classList.toggle("xf", !!e.xtreme);
+  fitMeters();
   FX.setFrenzy(e.xtreme ? 2 : 1);
 }
 
@@ -1400,6 +1434,7 @@ async function frenzyEnd(e) {
   SFX.music.cue("bonusEnd");
   SFX.music.play("base", 2.8);
   document.body.classList.remove("frenzy", "xf");
+  fitMeters();
   FX.setFrenzy(0);
   frostOff();
   const card = $("fsCard");
@@ -1451,30 +1486,8 @@ function frostOff() { $("frost").style.opacity = "0"; }
 const METERS = (() => {
   const q = id => document.getElementById(id);
   const bump = el => { if (!el) return; el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
-  let stars = 0, lines = 0, coolT = 0;
+  let coolT = 0;
   return {
-    resetWave() {
-      stars = 0; lines = 0;
-      const st = q("mStars"), cb = q("mCombo");
-      if (st) { st.classList.remove("full"); st.querySelectorAll(".mpips i").forEach(i => i.classList.remove("on")); }
-      if (cb) { cb.classList.remove("x2", "x3"); cb.querySelectorAll(".mpips i").forEach(i => i.classList.remove("on")); }
-    },
-    star() {
-      const st = q("mStars"); if (!st) return;
-      const pips = st.querySelectorAll(".mpips i");
-      if (stars < pips.length) pips[stars].classList.add("on");
-      stars++;
-      if (stars >= 3) st.classList.add("full");
-      bump(st);
-    },
-    line(combo) {
-      const cb = q("mCombo"); if (!cb) return;
-      const pips = cb.querySelectorAll(".mpips i");
-      if (lines < pips.length) pips[lines].classList.add("on");
-      lines++;
-      bump(cb);
-      if (combo) { cb.classList.toggle("x2", lines >= 3 && lines < 5); cb.classList.toggle("x3", lines >= 5); }
-    },
     wave(n, max) {
       const n2 = q("mWaveN"), w = q("mWave"); if (!w) return;
       n2.textContent = n;
@@ -1491,6 +1504,25 @@ const METERS = (() => {
     tick() { const h = q("mHeat"); if (!h) return; h.classList.remove("tick"); void h.offsetWidth; h.classList.add("tick"); },
   };
 })();
+// In the top-corner layout (html.narrow) a meter column has to end above the board: it moves up towards the top
+// edge, then shrinks to fit, down to 75%, and steps aside when it would have to shrink further (Engine's Popout S,
+// 400x225, has no room above the board). Runs from layout() and when the frenzy changes what the column holds.
+// (A function declaration: layout() runs before METERS exists.)
+function fitMeters() {
+  const m = document.getElementById("meters"); if (!m) return;
+  const narrow = document.documentElement.classList.contains("narrow");
+  for (const col of m.querySelectorAll(".mcol")) {
+    col.style.scale = ""; col.style.top = ""; col.classList.remove("mhide");
+    if (!narrow) continue;
+    const h = col.offsetHeight, room = GY - 4 - col.offsetTop;
+    if (!h || h <= room) continue;
+    const top = Math.max(6, GY - 4 - h);
+    col.style.top = top + "px";
+    const k = (GY - 4 - top) / h;
+    if (k >= .999) continue;
+    if (k >= .75) col.style.scale = k.toFixed(3); else col.classList.add("mhide");
+  }
+}
 
 /* ---------------------------------------------------------------- side panels */
 function paintFs(done, total, mult, bombP) {
@@ -1517,7 +1549,6 @@ function paintMult(v, bump = false) {
   if (bump) { m.classList.remove("bump"); void m.offsetWidth; m.classList.add("bump"); }
 }
 function setWave(e) {
-  METERS.resetWave();
   if (!e.frenzy) { frostOff(); return; }
   paintFs(e.n + 1, e.maxWaves || 50, 1, e.bombChance || 0);   // the multiplier is this wave's peaches only
   METERS.wave(e.n + 1, e.maxWaves || 50);

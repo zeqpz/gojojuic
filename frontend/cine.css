@@ -3,14 +3,14 @@
    wall, the win screen's rays and frenzy summary, and the phone tier's rules. */
 
 /* ---------------------------------------------------------------- the meters on the wall */
-/* They take the two side columns the frenzy counter uses (layout() in game.js sets --wl / --wr / --wcw / --wtop): on a
-   wide screen beside the board, on a narrow one in the two top corners. The base game shows the star collector (left)
-   and the combo ladder (right); the frenzy the wave track and the bomb gauge (left) and its Multi (right, #fsCard). */
+/* The frenzy's wave track and bomb gauge take the left side column the frenzy counter uses (layout() in game.js sets
+   --wl / --wcw / --wtop): on a wide screen beside the board, on a narrow one in the top corner, shrunk or put aside
+   by fitMeters() when the board leaves no room above it. The right column is the frenzy's Multi (#fsCard). */
 #meters { position: fixed; inset: 0; z-index: 2; pointer-events: none; transition: opacity .6s ease; }
 body.features-up #meters, body:has(> .totalwin) #meters { opacity: 0; }
 #meters .mcol { position: absolute; top: var(--wtop, 30%); width: var(--wcw, 240px); display: flex; flex-direction: column; gap: 1.6vh; }
-#meters .mcol.l { left: var(--wl, 2vw); }
-#meters .mcol.r { left: var(--wr, 80vw); }
+#meters .mcol.l { left: var(--wl, 2vw); transform-origin: 0 0; }
+#meters .mcol.mhide { display: none; }
 html.narrow #meters .mcol { gap: 5px; }
 /* a lacquer plaque with a gold rim, the casino hall's own colours */
 #meters .meter {
@@ -32,38 +32,6 @@ html.narrow #meters .meter { padding: 4px 5px 5px; border-radius: 10px; border-w
 #meters .msub b { color: #ffd36a; }
 html.narrow #meters .mlbl { font-size: 11px; letter-spacing: .08em; -webkit-text-stroke-width: 2.5px; }
 html.narrow #meters .msub { font-size: 9.5px; margin-top: 2px; letter-spacing: .04em; }
-
-/* the star collector: three slots, each a golden star fruit (a frame of its own 3D render) that lights as one lands */
-#meters .mpips { display: flex; justify-content: center; gap: .7vw; margin-top: .7vh; }
-html.narrow #meters .mpips { gap: 4px; margin-top: 3px; }
-#meters .stars .mpips i { position: relative; width: clamp(28px, 5vh, 52px); aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 0, 0, .45) 0 52%, rgba(0, 0, 0, 0) 70%); }
-html.narrow #meters .stars .mpips i { width: 26px; }
-#meters .stars .mpips i::before { content: ""; position: absolute; inset: -4%; background: url("assets/meters/star.webp") center / contain no-repeat; opacity: .2; }
-#meters .stars .mpips i::after { content: ""; position: absolute; inset: -40%; border-radius: 50%; opacity: 0;
-  background: radial-gradient(circle, rgba(255, 236, 140, .85) 0, rgba(255, 196, 40, .4) 34%, rgba(255, 170, 20, 0) 68%); }
-#meters .stars .mpips i.on::before { opacity: 1; animation: mpop .5s cubic-bezier(.2, 1.4, .3, 1) both; }
-#meters .stars .mpips i.on::after { opacity: 1; animation: mflare .9s ease-out both; }
-#meters .stars.full { border-color: #ffe37a; }
-#meters .stars.full .mlbl { color: #fff3b0; }
-
-/* the combo ladder: one juice drop per line sliced this wave; the third and fifth carry the x2 / x3 they give */
-#meters .combo .mpips i { position: relative; width: clamp(16px, 2.7vh, 28px); aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 50% 55%, rgba(0, 0, 0, .55) 0 55%, rgba(255, 200, 120, .25) 62%, rgba(0, 0, 0, 0) 70%); }
-html.narrow #meters .combo .mpips i { width: 15px; }
-#meters .combo .mpips i::before { content: ""; position: absolute; inset: 8%; border-radius: 50%; opacity: 0; transform: scale(.3);
-  background: radial-gradient(circle at 36% 32%, #fff 0 9%, #ffe08a 18%, #ffab1f 52%, #d2520a 82%, #8a2a04 100%);
-  box-shadow: 0 0 0 1.5px rgba(40, 12, 2, .8); }
-#meters .combo .mpips i.k2::before { background: radial-gradient(circle at 36% 32%, #fff 0 9%, #ffd0a0 18%, #ff7a2a 52%, #c8300a 82%, #6a1404 100%); }
-#meters .combo .mpips i.k3::before { background: radial-gradient(circle at 36% 32%, #fff 0 9%, #ffc0e0 18%, #ff4f8f 52%, #b01450 82%, #5a0626 100%); }
-#meters .combo .mpips i.on::before { opacity: 1; transform: none; animation: mpop .42s cubic-bezier(.2, 1.5, .3, 1) both; }
-#meters .msub.ladder { position: relative; height: 1.25em; }
-#meters .msub.ladder span { position: absolute; top: 0; translate: -50% 0; color: #b9a58a; transition: color .2s; }
-#meters .msub.ladder .x2 { left: 50%; } #meters .msub.ladder .x3 { left: 84%; }
-#meters .combo.x2 .msub .x2, #meters .combo.x3 .msub .x3 { color: #fff; }
-#meters .combo.x2 .msub .x2 { animation: mstamp .6s cubic-bezier(.2, 1.5, .3, 1) both; }
-#meters .combo.x3 .msub .x3 { animation: mstamp .6s cubic-bezier(.2, 1.5, .3, 1) both; }
-#meters .combo.x2, #meters .combo.x3 { border-color: #ffe37a; }
 
 /* the wave track: wave n of 50, a gold rail filling towards the Gold Melon at its end */
 #meters .mtrack, #meters .mgauge { position: relative; height: clamp(9px, 1.5vh, 15px); margin: .9vh 1.6vw .3vh .2vw; border-radius: 99px;
@@ -90,17 +58,10 @@ html.narrow #meters .mmelon, html.narrow #meters .mbomb { right: -20px; width: 2
 #meters .heat.cool .mlbl b { color: #d8f4ff; }
 #meters .meter.bump { animation: mbump .45s cubic-bezier(.2, 1.4, .3, 1); }
 
-/* which meters show when */
+/* the frenzy's only */
 #meters .wave, #meters .heat { display: none; }
 body.frenzy #meters .wave, body.frenzy #meters .heat { display: block; }
-body.frenzy #meters .stars { display: none; }
-/* in the frenzy the right column is the Multi's: the ladder sits under it, or (no room in a corner) steps aside */
-body.frenzy #meters .mcol.r { top: calc(var(--wtop, 30%) + clamp(110px, 21vh, 200px)); }
-html.narrow body.frenzy #meters .mcol.r { display: none; }
 
-@keyframes mpop { 0% { transform: scale(.3); } 55% { transform: scale(1.32); } 100% { transform: scale(1); } }
-@keyframes mflare { 0% { opacity: 1; transform: scale(.5); } 100% { opacity: 0; transform: scale(1.5); } }
-@keyframes mstamp { 0% { transform: scale(2.2); opacity: 0; } 60% { transform: scale(.9); opacity: 1; } 100% { transform: scale(1); } }
 @keyframes mbump { 0% { transform: scale(1); } 35% { transform: scale(1.08); } 100% { transform: scale(1); } }
 @keyframes mthrob { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { #meters *, #meters *::before, #meters *::after { animation: none !important; transition: none !important; } }

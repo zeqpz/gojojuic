@@ -314,16 +314,11 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
   </div>
 </div>
 <!-- the meters on the wall (cine.css, game.js METERS): what the math already does, made visible as it happens.
-     Base game: the star collector (3 golden star fruit in a wave start Fruit Frenzy) and the combo ladder (3 lines in a
-     wave x2, 5 lines x3). Fruit Frenzy: the wave track to the Gold Melon and the bomb gauge (this wave's real bomb
-     chance, which climbs wave by wave and frost grapes knock back). Under the fruit, so the juice flies over them. -->
+     Fruit Frenzy only: the wave track to the Gold Melon and the bomb gauge (this wave's real bomb chance, which climbs
+     wave by wave and frost grapes knock back). Under the fruit, so the juice flies over them. (The base game's star
+     collector and combo ladder were taken off at the owner's word, 2026-12-03.) -->
 <div id="meters" aria-hidden="true">
   <div class="mcol l">
-    <div class="meter stars" id="mStars">
-      <div class="mlbl" data-t="Star fruit">Star fruit</div>
-      <div class="mpips"><i></i><i></i><i></i></div>
-      <div class="msub"><b>3</b> <span data-t="= Fruit Frenzy">= Fruit Frenzy</span></div>
-    </div>
     <div class="meter wave" id="mWave">
       <div class="mlbl"><span data-t="Wave">Wave</span> <b id="mWaveN">1</b><small>/50</small></div>
       <div class="mtrack"><i class="mfill"></i><i class="mmelon"></i></div>
@@ -331,13 +326,6 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
     <div class="meter heat" id="mHeat">
       <div class="mlbl"><span data-t="Bomb chance">Bomb chance</span> <b id="mHeatP">3.5%</b></div>
       <div class="mgauge"><i class="mhot"></i><i class="mcover"></i><i class="mbomb"></i></div>
-    </div>
-  </div>
-  <div class="mcol r">
-    <div class="meter combo" id="mCombo">
-      <div class="mlbl" data-t="Line combo">Line combo</div>
-      <div class="mpips five"><i></i><i></i><i class="k2"></i><i></i><i class="k3"></i></div>
-      <div class="msub ladder"><span class="x2">x2</span><span class="x3">x3</span></div>
     </div>
   </div>
 </div>

@@ -1,6 +1,6 @@
 """The meters' small icons (assets/meters/*.webp): single frames of the game's own 3D fruit renders (the full-size
-sheets in assets/fruit), so the star collector, the wave track's Gold Melon and the bomb gauge show the very fruit
-that falls, not a separate 2D drawing.
+sheets in assets/fruit), so the frenzy's wave track (its Gold Melon) and bomb gauge show the very fruit that falls,
+not a separate 2D drawing.
 
     python tools/pack_meter_icons.py
 """
@@ -14,7 +14,7 @@ SRC = os.path.join(HERE, "..", "frontend", "assets", "fruit")
 OUT = os.path.join(HERE, "..", "frontend", "assets", "meters")
 SIZE = 112
 # icon -> (sheet, tumble frame): a frame that faces the camera well
-PICK = {"star": ("SC", 46), "melon": ("JM", 6), "bomb": ("BOMB", 10), "peach": ("PW5", 4), "frost": ("FRZ", 4)}
+PICK = {"melon": ("JM", 6), "bomb": ("BOMB", 10)}
 
 
 def main():
