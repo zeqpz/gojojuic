@@ -156,7 +156,7 @@
   /* ---------- the opening (owner, 2026-11-18: as zeqpz/orleans) ----------
      1. The studio ident (runIntro, game.js): the plain black-and-white SMUKIEZ wordmark cut into its letters
         (assets/intro_letters, from orleans): one after another they drop out of the dark and land with a squash
-        and a bounce, the swash sweeps in under them, the glow comes up and the trademark line rolls up; then it
+        and a bounce, the swash sweeps in under them, the glow comes up and the TM pops on; then it
         holds while the loading bar at the foot fills. Faint film grain and a vignette over all of it.
      2. The features screen (runFeatures): the Juice Dojo title over three ninja plates (tools/gen_scene.py,
         pack_features.py) that explain the game - dealt out from a stack, drifting, tipping toward the mouse -
@@ -179,9 +179,6 @@
   .intro.go .introword .iwglow.up { animation: introGlow 1.2s ease-out both, introGlowBreathe 3.2s ease-in-out 1.2s infinite alternate; }
   @keyframes introGlow { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: .55; } }
   @keyframes introGlowBreathe { from { opacity: .55; } to { opacity: .78; } }
-  .introtm { position: absolute; left: 0; right: 0; top: calc(50% + var(--iw) * .21); z-index: 1; overflow: hidden; display: flex; justify-content: center; pointer-events: none; }
-  .introtm span { display: block; padding: .2em 0 .3em; transform: translateY(120%);
-                  font: 600 clamp(9px, calc(var(--iw) * .016), 15px)/1.2 var(--plain); letter-spacing: .34em; text-transform: uppercase; color: #a9a9a9; }
   .introflash { position: absolute; left: 50%; top: 50%; width: min(90vw, 1100px); height: 46vh; translate: -50% -50%; opacity: 0; pointer-events: none;
                 background: radial-gradient(ellipse at center, rgba(255, 255, 255, .5) 0%, rgba(255, 255, 255, .12) 34%, rgba(255, 255, 255, 0) 66%); }
   .introflash.on { animation: introFlash .9s cubic-bezier(.2, .7, .3, 1) both; }
@@ -192,13 +189,11 @@
   @keyframes introFootIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   .introbar { position: relative; width: min(420px, 62vw); height: 2px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, .14); }
   .introfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, .9); transition: width .3s ease-out; }
-  .intromsg { max-width: 620px; margin: 0; font-family: var(--plain); font-size: 9.5px; line-height: 1.7; color: #6c6c6c; }
   .intro.out .introstage { animation: introExit .62s cubic-bezier(.5, 0, .8, .4) both; }
   .intro.out .introfoot { animation: introFootOut .4s ease both; }
   @keyframes introExit { from { opacity: 1; transform: none; filter: blur(0); } to { opacity: 0; transform: scale(1.14); filter: blur(6px); } }
   @keyframes introFootOut { from { opacity: 1; } to { opacity: 0; } }
   .intro.static .introword .iwl { opacity: 1; }
-  .intro.static .introtm span { transform: none; }
   .intro.static .introword .iwglow { opacity: .55; }
   .intro.static .introfoot { opacity: 1; }
 
@@ -269,7 +264,6 @@
     .features .fcont { font-size: clamp(11px, 4.2vh, 20px); }
     .features .fcont .fhit { padding: .35em 1.2em; }
     .intro { padding: 3vh 6vw; }
-    .intromsg { font-size: clamp(6.5px, 2.4vh, 9.5px); line-height: 1.45; max-width: 92vw; }
   }
   @media (prefers-reduced-motion: reduce) {
     .fbox, .features .fcont, .features .ftitle { animation: none !important; }
@@ -413,21 +407,16 @@
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 
 <div class="intro" id="intro">
-  <!-- the studio ident (runIntro): SMUKIEZ dropping in letter by letter, the loading bar, the disclosure -->
+  <!-- the studio ident (runIntro): SMUKIEZ dropping in letter by letter, the loading bar.
+       (Engine review 2026-12-03: no copyright line and no disclaimer here - the disclaimer is in the game information) -->
   <div class="introstage">
     <i class="introflash" aria-hidden="true"></i>
     <div class="introword" id="introWord" role="img" aria-label="Smukiez">
       <img class="iwglow" src="assets/intro_letters/glow.webp" alt="" draggable="false">
     </div>
-    <div class="introtm" aria-hidden="true"><span>&copy; 2026 Smukiez &middot; All rights reserved</span></div>
   </div>
   <div class="introfoot">
     <div class="introbar"><i class="introfill" id="introFill"></i></div>
-    <p class="intromsg">Malfunction voids all wins and plays. A consistent internet connection is required. In the event of a
-    disconnection, reload the game to finish any uncompleted rounds. The expected return is calculated over many plays. The
-    game display is not representative of any physical device and is for illustrative purposes only. Winnings are settled
-    according to the amount received from the Remote Game Server and not from events within the web browser.
-    TM and &copy; 2026 Engine.</p>
   </div>
   <i class="intrograin" aria-hidden="true"></i>
 </div>

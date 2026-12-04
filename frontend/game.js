@@ -2222,7 +2222,7 @@ function runIntro(loaded) {
 
   // each letter falls out of the dark (stretched by its speed), lands squashed, bounces and settles, one after
   // another, a tick on each landing a step higher; the last lands on the hit (a bloom, a nudge of the whole word);
-  // then the swash sweeps in, the glow comes up and the trademark rolls up on the shimmer
+  // then the swash sweeps in, the glow comes up and the TM pops on with the shimmer
   function dropLetters() {
     const STAGGER = 105, FALL = 980, LAND = .42;
     const drop = -(innerHeight * .75 + word.getBoundingClientRect().top);
@@ -2257,8 +2257,6 @@ function runIntro(loaded) {
     });
     after(landed + 520, () => word.querySelector(".iwglow").classList.add("up"));
     after(landed + 760, () => {
-      wrap.querySelector(".introtm span").animate([{ transform: "translateY(120%)" }, { transform: "translateY(-12%)", offset: .7 }, { transform: "none" }],
-                                                   { duration: 620, easing: "cubic-bezier(.2, .8, .3, 1)", fill: "both" });
       pieceEl.tm.animate([{ opacity: 0, transform: "translateY(40%) scale(.6)" }, { opacity: 1, transform: "none" }],
                          { duration: 360, delay: 160, easing: "cubic-bezier(.2, .9, .3, 1.4)", fill: "both" }).finished.then(() => pieceEl.tm.classList.add("flat"), () => {});
       after(520, () => SFX.ident("introShimmer"));
