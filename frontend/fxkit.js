@@ -22,6 +22,18 @@
  * Additive layers are drawn with "lighter". The pool is capped so a busy frenzy stays cheap. */
 "use strict";
 
+// A picture that fails to load is asked for again (twice, a moment apart) before it is given up on: one dropped
+// request must not leave a sprite missing for the whole session. `fail` runs when the last try has failed too.
+function loadImg(im, src, tries = 2, fail = null) {
+  let left = tries;
+  im.addEventListener("error", () => {
+    if (left-- > 0) setTimeout(() => { im.src = src + (src.includes("?") ? "&" : "?") + "retry=" + (tries - left); }, 350);
+    else if (fail) fail();
+  });
+  im.src = src;
+  return im;
+}
+
 const FX = (() => {
   const TAU = Math.PI * 2;
   // the phone tier (index.html sets window.MOBILE): a smaller particle pool, fewer wet stains lit at once, half-size
@@ -389,7 +401,7 @@ const FX = (() => {
       while (room.emb >= 1) {
         room.emb--;
         const x = rnd(0, W), xt = room.mode === 2;
-        add({ k: "em", x, y: H + 8, vx: rnd(-20, 20), vy: -rnd(60, 170) * k, col: xt ? pick(["#ff4fa8", "#c56bff", "#ff6a3a"]) : pick(["#ffb347", "#ffd27a", "#ff7a12"]),
+        add({ k: "em", x, y: H + 8, vx: rnd(-20, 20), vy: -rnd(60, 170) * k, col: xt ? pick(["#ff4fa8", "#c56bff", "#ff6a3a"]) : pick(["#ffc65a", "#ffe2a0", "#ff9a2a", "#9fc0ff"]),
               r: rnd(1.2, 2.8) * k, life: rnd(2.5, 4.5), drag: .2, grav: -12, sway: 30, ph: rnd(0, TAU) });
       }
       if (room.mode === 2) {                                // Xtreme: lightning crackling down the edges
@@ -411,14 +423,15 @@ const FX = (() => {
     const t = clock(), xt = room.mode === 2;
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (const b of room.bokeh) {
-      const col = room.mode ? (xt ? (b.col === "#ffb35c" ? "#ff4fa8" : "#a35cff") : "#ffae42") : b.col;
+      // (the frenzy's indigo hall: gold lights and cool ones; Xtreme: pink and violet)
+      const col = room.mode ? (xt ? (b.col === "#ffb35c" ? "#ff4fa8" : "#a35cff") : (b.col === "#ffb35c" ? "#8fb0ff" : "#ffc65a")) : b.col;
       ctx.globalAlpha = b.a * (room.mode ? 1.35 : 1) * (.7 + .3 * Math.sin(t * .5 + b.ph));
       ctx.drawImage(bokeh(col), b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
     }
     for (const d of room.dust) {
       ctx.globalAlpha = d.a * (.5 + .5 * Math.sin(t * d.tw + d.ph));
       const r = d.r * 3;
-      ctx.drawImage(dot("#ffe6b8"), d.x - r, d.y - r, r * 2, r * 2);
+      ctx.drawImage(dot(room.mode === 1 && d.tw > 2 ? "#cfe0ff" : "#ffe6b8"), d.x - r, d.y - r, r * 2, r * 2);
     }
     ctx.restore();
   }
@@ -599,21 +612,26 @@ const FX = (() => {
   const STAIN = { splat: [], drip: [], meta: {} }, wet = [], WET_MAX = PHONE ? 12 : 40;
   function loadStains() {
     for (const kind of ["splat", "drip"]) for (let i = 1; i <= 4; i++) {
-      const im = new Image(); im.src = `assets/fx/stain_${kind}${i}.webp`; im.dataset.name = kind + i; STAIN[kind].push(im);
+      const im = new Image(); loadImg(im, `assets/fx/stain_${kind}${i}.webp`); im.dataset.name = kind + i; STAIN[kind].push(im);
     }
     return fetch("assets/fx/stains.json").then(r => r.json()).then(m => { STAIN.meta = m; }).catch(() => {});
   }
   const ready = ims => ims.filter(im => im.complete && im.naturalWidth);
-  // what a stain multiplies the wood by: the juice, deepened (wet juice soaks in darker), never quite white
-  const wetMul = col => { const c = rgbOf(col).map(v => Math.round(255 * Math.pow(v / 255, 1.4) * .76)); return `rgb(${c[0]},${c[1]},${c[2]})`; };
-  function ink(im, col) {                                    // the density tile, tinted (per sprite and colour)
-    return once(`ink:${im.dataset.name}:${col}`, () => {
+  // The colour a stain sits on the wall in: the juice, a touch deeper than in flight. (Visual pass, 2026-12-13: the
+  // stain canvas used to MULTIPLY the wall with a much darkened juice - right on pale wood, but the halls are dark
+  // lacquer and every stain came out a black ink blot. Now the juice keeps its colour and lies on the wall as a film
+  // - #stain has no blend mode any more - over a dark edge on its shadow side, with a paler core where it stands
+  // thick: see stain().)
+  const wetMul = col => { const c = rgbOf(col).map(v => Math.round(255 * Math.pow(v / 255, 1.12) * .9)); return `rgb(${c[0]},${c[1]},${c[2]})`; };
+  function ink(im, col, raw = false) {                       // the density tile, tinted (per sprite and colour)
+    return once(`ink:${im.dataset.name}:${col}:${raw ? 1 : 0}`, () => {
       const w = im.naturalWidth / 3, h = im.naturalHeight, [c, x] = canvas(w, h);
       x.drawImage(im, 0, 0, w, h, 0, 0, w, h);
-      x.globalCompositeOperation = "source-in"; x.fillStyle = wetMul(col); x.fillRect(0, 0, w, h);
+      x.globalCompositeOperation = "source-in"; x.fillStyle = raw ? col : wetMul(col); x.fillRect(0, 0, w, h);
       return c;
     });
   }
+  const paler = col => { const c = rgbOf(col).map(v => Math.round(v + (255 - v) * .42)); return `rgb(${c[0]},${c[1]},${c[2]})`; };
   // The light on one wet stain, built in screen space whichever way the stain is turned: its density drawn turned
   // and scaled; what is left of it once a copy nudged away from the light is cut out is the rim facing the light;
   // the same the other way round, darkened, is the rim in shadow. Plus a faint sheen and the render's own glints.
@@ -648,8 +666,14 @@ const FX = (() => {
     if (!ims.length) return;
     const im = pick(ims), w = im.naturalWidth / 3, h = im.naturalHeight;
     const R = S * (.55 + Math.random() * .35) * power, k = R * 2 / Math.max(w, h), dw = w * k, dh = h * k, rot = rnd(0, TAU);
-    gs.save(); gs.translate(x, y); gs.rotate(rot); gs.globalAlpha = .95;
-    gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
+    // lit from the top left like the rest of the room: a dark edge peeking out low and right, the juice, a paler core
+    const od = Math.max(1.2, R * .035), ox = od * (Math.cos(rot) + Math.sin(rot)), oy = od * (Math.cos(rot) - Math.sin(rot));
+    gs.save(); gs.translate(x, y); gs.rotate(rot);
+    // (pale juices - coconut milk, the frost grape - lie thinner: a wall of white blots was louder than the fruit)
+    const c3 = rgbOf(col), pale = Math.max(0, Math.min(1, ((c3[0] * .3 + c3[1] * .59 + c3[2] * .11) / 255 - .62) / .3)) * (1 - (Math.max(...c3) - Math.min(...c3)) / 255);
+    gs.globalAlpha = .42 * (1 - .4 * pale); gs.drawImage(ink(im, "#190702", true), -dw / 2 + ox, -dh / 2 + oy, dw, dh);
+    gs.globalAlpha = .88 - .46 * pale; gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
+    if (pale < .6) { gs.globalAlpha = .34; gs.drawImage(ink(im, paler(col), true), -dw * .31 - ox * .6, -dh * .31 - oy * .6, dw * .62, dh * .62); }
     gs.restore();
     if (!REDUCED) { trimWet(); wet.push({ L: wetLight(im, dw, dh, rot), x, y, t: 0, dur: rnd(2.8, 4) }); }
     const drips = ready(STAIN.drip);
@@ -874,7 +898,7 @@ const FX = (() => {
     for (const b of fore) {
       b.y = wrap(b.y + b.vy * .016, -b.r, H + b.r);
       const x = W / 2 + (b.x - cx) * z, y = H / 2 + (b.y - cy) * z, r = b.r * z;
-      const col = room.mode === 2 ? "#ff4fa8" : room.mode ? "#ffae42" : b.col;
+      const col = room.mode === 2 ? "#ff4fa8" : room.mode ? (b.col === "#ffb35c" ? "#8fb0ff" : "#ffc65a") : b.col;
       ctx.globalAlpha = b.a * (.75 + .25 * Math.sin(t * .4 + b.ph)) * (room.mode ? 1.3 : 1);
       ctx.drawImage(bokeh(col), x - r, y - r, r * 2, r * 2);
     }

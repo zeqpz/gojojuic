@@ -213,7 +213,10 @@ const TW_HEADS = [...WIN_TIERS.map(t => [t.art, t.label, t.fn]), ["win/total_win
 const OVER_BOARD_AT = 10;   // a spin has to pay more than this many times the bet for the screen
 
 // summary (cinematic pass, 2026-12-03): [label, value] pairs shown under the figure (the frenzy's waves, peaches, best wave)
-function totalWinScreen(amount, { total = true, summary = null } = {}) {
+// cut (visual pass, 2026-12-13): the screen is cut into with the katana stroke (a big win straight off the board); the
+// hall becomes the gold room behind it, and climbs gold -> magenta -> indigo as the count passes Big / Mega / Epic
+const WIN_ROOMS = ["gold", "magenta", "indigo"];
+function totalWinScreen(amount, { total = true, summary = null, cut = false } = {}) {
   return new Promise(resolve => {
     const wrap = document.createElement("div");
     wrap.className = "totalwin";
@@ -233,10 +236,18 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
       `</div>` +
       `<div class="twcont">${T("Click to continue")}</div>`;
     // the figure sits in the middle of the board
+    // ...and all of it stays on the screen (visual pass, 2026-12-13): in a small window (Popout S is 225 px tall) the
+    // sheet ran off the bottom. The stack - headline above, sheet, summary - is scaled to the height it has (--twk,
+    // win.css) and its middle is kept far enough from the top and the bottom for both ends to show.
     const centre = () => {
-      wrap.style.setProperty("--cx", (GX + 2 * S).toFixed(0) + "px");
-      wrap.style.setProperty("--cy", (GY + 2.15 * S).toFixed(0) + "px");
       fitFigure();
+      const twin = wrap.querySelector(".twin"), head = wrap.querySelector(".twhead");
+      const th = twin ? twin.offsetHeight : 0, hh = head ? head.offsetHeight * .88 : 0;
+      const k = Math.min(1, innerHeight * .95 / Math.max(1, th + hh));
+      const lo = innerHeight * .025 + (th / 2 + hh) * k, hi = innerHeight * .975 - th / 2 * k;
+      wrap.style.setProperty("--twk", k.toFixed(3));
+      wrap.style.setProperty("--cx", (GX + 2 * S).toFixed(0) + "px");
+      wrap.style.setProperty("--cy", Math.max(Math.min(GY + 2.15 * S, hi), Math.min(lo, hi)).toFixed(0) + "px");
     };
     const fitFigure = () => {
       const el = wrap.querySelector(".twamount");
@@ -244,11 +255,12 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
       const room = innerWidth * .96, need = el.offsetWidth;
       el.style.scale = need > room ? (room / need).toFixed(3) : "";
     };
-    const refit = window.ResizeObserver ? new ResizeObserver(fitFigure) : null;
+    const refit = window.ResizeObserver ? new ResizeObserver(() => centre()) : null;
     centre();
     addEventListener("resize", centre);
     if (refit) refit.observe(wrap.querySelector(".twfig"));
     document.body.appendChild(wrap);
+    centre();                                              // (again now that it can be measured)
     const stopRain = startIconRain(wrap);
     // light turning slowly behind everything (cine.css; hotter at each mark), under the fruit rain
     if (!REDUCED && !window.MOBILE) { const rays = document.createElement("i"); rays.className = "twrays"; rays.setAttribute("aria-hidden", "true"); wrap.prepend(rays); }
@@ -277,6 +289,8 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
       step(150, hudBack);
       step(420, () => {
         wrap.classList.remove("on");
+        setRoom(roomBefore);                               // the hall comes back as the screen fades
+        document.body.classList.remove("winup");
         step(340, () => { wrap.remove(); resolve(); });
       });
     };
@@ -306,6 +320,7 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
       const t = tiers[idx];
       showArt(t.art, T(t.label));
       wrap.classList.toggle("lvl1", idx === 1); wrap.classList.toggle("lvl2", idx >= 2);
+      setRoom(WIN_ROOMS[Math.min(2, WIN_TIERS.indexOf(t))]);   // each mark changes the room behind it
       head.classList.remove("blank");
       head.classList.add("tier");
       wrap.setAttribute("aria-label", T(t.label) + " " + fmt(amount));
@@ -324,8 +339,13 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
       };
       requestAnimationFrame(tick);
     });
+    const roomBefore = roomNow;
+    warmRoom("gold"); for (let i = 1; i <= tiers.length - 1 && i < WIN_ROOMS.length; i++) warmRoom(WIN_ROOMS[i]);
+    const enter = () => {
     restyle(wrap);
     wrap.classList.add("on");
+    setRoom("gold");
+    document.body.classList.add("winup");                  // (the wall's stains fade out behind the win screen: fx.css)
     hudAway();
     $("autoPop").hidden = true; $("volPop").hidden = true;
     SFX.coinShower();
@@ -357,11 +377,15 @@ function totalWinScreen(amount, { total = true, summary = null } = {}) {
             wrap.classList.add("done");
             done2 = true;
             SFX.coinShower();
-            // autoplay never waits on a press
-            if (state.auto > 0) holdTimer = setTimeout(close, 2600 / speed());
+            // autoplay and a replay never wait on a press
+            if (state.auto > 0 || state.replay) holdTimer = setTimeout(close, 2600 / speed());
           });
         });
       });
     });
+    };
+    // straight off the board: the katana stroke, and the win screen is standing in the gold room when the leaves part
+    if (cut) { SFX.taiko(); SFX.music.cue("bigwin"); slashWipe(tiers.length >= 2 ? "#ff6ab0" : "#ffd84a", enter); }
+    else enter();
   });
 }

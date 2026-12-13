@@ -259,6 +259,16 @@ html .bonusintro .bhow, html.sprayfx .bonusintro .bhow {
 .bonusintro .bhow p { color: #2b1606; }
 .bonusintro .bhow b { color: #a3200a; font-weight: 700; letter-spacing: .02em; font-size: 1.05em; }
 .bonusintro .bhow p:first-child strong { color: #5e1c02; font-size: 1.15em; letter-spacing: .08em; text-transform: uppercase; }
-/* the bonus intro over the casino hall too (owner, 2026-11-18: the 2000s fruit-machine scene) */
-.bonusintro .wall { background-image: url("assets/scene/casino.webp"); }
-@media (orientation: portrait) { .bonusintro .wall { background-image: url("assets/scene/casino_tall.webp"); } }
+/* The bonus card stands in the frenzy's own room (visual pass, 2026-12-13): the same plate the game shows behind it
+   (#bg's room, same fit), dimmed - so when the card lifts away the dim lifts with it and the lights come up on the room
+   it was standing in, with no trip through black. It arrives under the cut's leaves (.now: no fade of its own). */
+.bonusintro { background: #07041a; }
+.bonusintro.x { background: #14030f; }
+.bonusintro .wall { background: none; }
+.bonusintro .wall img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.bonusintro .wall::after { background: radial-gradient(ellipse at 50% 46%, rgba(0, 0, 0, .34), rgba(0, 0, 0, .62) 100%); transition: opacity .42s ease; }
+.bonusintro.now, .bonusintro.now .wall { transition: none !important; }
+.bonusintro.leave .inner { opacity: 0; translate: 0 -18px; scale: .96; transition: opacity .3s ease, translate .34s ease, scale .34s ease; }
+.bonusintro.leave .wall::after { opacity: 0; }
+.bonusintro.leave .bcont { opacity: 0; transition: opacity .12s; }
+@media (prefers-reduced-motion: reduce) { .bonusintro.leave .inner { translate: none; scale: none; } }

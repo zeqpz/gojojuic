@@ -286,6 +286,14 @@ def main():
     url = (f"http://localhost:{PORT}/index.html?sessionID=test"
            f"&rgs_url=http://localhost:{PORT}&lang=en&device=desktop")
     print(f"\nMock RGS + game on {url}\n", flush=True)
+    # (a page load opens dozens of connections at once: the default backlog of 5 refused some of them on Windows,
+    # and a script or a sprite went missing from that load)
+    # (the books' index is millions of objects: left in the collector's care, every full collection stalled the server
+    # for a few tenths of a second, and a page fetching 70 sounds at once took 20 s to get them)
+    import gc
+    gc.collect(); gc.freeze()
+    ThreadingHTTPServer.request_queue_size = 128
+    ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 

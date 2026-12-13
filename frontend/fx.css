@@ -11,8 +11,11 @@
   mask-image: linear-gradient(#000 0%, rgba(0, 0, 0, .55) 55%, transparent 95%);
   mix-blend-mode: screen; animation: shafts 12s ease-in-out infinite alternate;
 }
-/* the juice stains soak into the wood: their canvas multiplies with it, so the grain shows through */
-#stain { mix-blend-mode: multiply; }
+/* the juice stains lie on the wall in their own colour (fxkit.js stain()): no blend mode - multiplied into these dark
+   lacquer halls they were black blots, and a blended full-screen canvas was a second pass for the compositor */
+#stain { opacity: .94; transition: opacity .5s ease; }
+body.winup #stain { opacity: 0; }                              /* a clean wall behind the win screen */
+html.mob body.winup #stain { opacity: 0; }
 @keyframes shafts { from { opacity: .55; translate: -1.5% 0; } to { opacity: 1; translate: 1.5% 0; } }
 
 #edgefx {

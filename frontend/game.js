@@ -92,15 +92,18 @@ async function loadArt(progress) {
   // 2026-12-03). They have their own meta (frame lists, fuse track); other touch screens keep the 3/4-size set.
   META = await (await fetch(PHONE ? "assets/fruit/s/meta.json" : "assets/fruit/meta.json")).json();
   FX.warm();                                 // the glows, flares and rays the FX kit stamps, built while it loads
+  // the parchment the bonus card and the win screen are written on: fetched with the game, not when the card comes up
+  // (on a slow line the card stood for seconds as dark ink on a dark wall until its paper arrived)
+  loadImg(new Image(), "assets/win/paper.webp");
   const stains = FX.loadStains();            // the wall stains' layers (tools/stain_layers.py)
   // (the lens splats' gloss is read back from the pixels once per splat - at load, never mid-wave)
-  for (let i = 1; i <= 4; i++) { const im = new Image(); im.onload = () => glintsOf(im); im.src = `assets/fx/splat${i}.webp`; SPLATS.push(im); }
-  for (let i = 1; i <= 4; i++) { const im = new Image(); im.src = `assets/fx/drip${i}.webp`; DRIPS.push(im); }
+  for (let i = 1; i <= 4; i++) { const im = new Image(); im.onload = () => glintsOf(im); loadImg(im, `assets/fx/splat${i}.webp`); SPLATS.push(im); }
+  for (let i = 1; i <= 4; i++) { const im = new Image(); loadImg(im, `assets/fx/drip${i}.webp`); DRIPS.push(im); }
   try {
     FXMETA = await (await fetch("assets/fx/fx.json")).json();
     for (const k of Object.keys(FXMETA)) {
       if (k.startsWith("burst")) continue;   // (the big burst splash is retired: the stain on the wall says it)
-      const im = new Image(); im.src = `assets/fx/${k}.webp`; FXIMG[k] = im;
+      const im = new Image(); loadImg(im, `assets/fx/${k}.webp`); FXIMG[k] = im;
     }
   } catch (e) { FXMETA = {}; }
   const ids = Object.keys(META.fruit);
@@ -113,8 +116,7 @@ async function loadArt(progress) {
   await Promise.all(ids.map(id => new Promise(res => {
     const img = new Image();
     img.onload = () => { SHEETS[id] = img; done++; progress(done / ids.length); res(); };
-    img.onerror = () => { done++; progress(done / ids.length); res(); };
-    img.src = dir + `${id}.webp`;
+    loadImg(img, dir + `${id}.webp`, 2, () => { done++; progress(done / ids.length); res(); });   // (gives up after 3 tries)
   })));
   // decode up front, then draw every sheet (and the FX sprites) once onto the fx canvas so each one is already
   // uploaded to the GPU before the first wave: a sheet's first draw stalled a frame by 60-150 ms (lag pass)
@@ -186,19 +188,70 @@ const grade = { danger: 0, dangerTo: 0, kick: 0, warm: 0 };
 const speed = () => (state.skip ? 3.2 : state.turbo ? 1.7 : 1);
 const simWaiters = [];
 const untilSim = t => new Promise(res => simWaiters.push({ t, res }));
-const sleep = ms => new Promise(res => setTimeout(res, ms / speed()));
+// One clock for the round's script (slow-motion pass, 2026-12-13). Every hold in a round - sleep(), later(), the time
+// tween below - runs on the frame loop's own clock (`flowClock`: real frame time x speed()), the very frames the fruit
+// move in. Before, the holds were wall-clock timers while the world was frame-driven, so a hitch or a hidden tab let
+// the script run ahead of the fruit it was about to cut; now a stalled frame stalls both, and pressing skip or turbo
+// shortens a hold that is already running (the old timers kept the length they were started with).
+let flowClock = 0;
+const flowWaiters = [];
+const sleep = ms => new Promise(res => flowWaiters.push({ t: flowClock + ms / 1000, res }));
+const later = (ms, fn) => { flowWaiters.push({ t: flowClock + ms / 1000, res: fn }); };
+function flowStep(rdt) {
+  flowClock += rdt * speed();
+  let due = null;
+  for (let i = flowWaiters.length - 1; i >= 0; i--) if (flowClock >= flowWaiters[i].t) (due || (due = [])).push(flowWaiters.splice(i, 1)[0]);
+  if (!due) return;
+  due.sort((a, b) => a.t - b.t);
+  for (const w of due) { try { w.res(); } catch (err) { console.error(err); } }
+}
 let GRAV = 2400;
 
+// Slow motion: ONE tween, stepped by the frame loop. tweenTime(to, ms) only sets where time is heading; a later call
+// takes over from wherever time is now (and lets go of whoever was waiting on the earlier one). Before, every call ran
+// its own requestAnimationFrame loop writing timeScale, so two of them - the catch's slow-down and the line close-up's,
+// the star close-up's release and the lines', the blast's release and its hard reset - fought frame by frame: time
+// flickered, sped back up after it had settled, or snapped 0.07 -> 1 -> 0.12 at the bomb.
+const tsc = { from: 1, to: 1, k: 1, dur: .001, res: [] };
 function tweenTime(to, ms) {
-  const from = timeScale, t0 = performance.now(), dur = ms / speed();
-  return new Promise(res => {
-    const step = () => {
-      const k = Math.min(1, (performance.now() - t0) / dur);
-      timeScale = from + (to - from) * (1 - (1 - k) * (1 - k));
-      k < 1 ? requestAnimationFrame(step) : res();
-    };
-    step();
-  });
+  if (state.skip) to = 1;                              // a skipped round never slows
+  for (const r of tsc.res.splice(0)) r();
+  tsc.from = timeScale; tsc.to = to; tsc.k = 0; tsc.dur = Math.max(.001, ms / 1000);
+  return new Promise(res => tsc.res.push(res));
+}
+function timeStep(rdt) {
+  if (state.skip) {                                    // skip lets go of slow motion and the close-up at once
+    if (tsc.to !== 1) tweenTime(1, 140);
+    if (cam.track) { cam.track = null; cam.fast = true; }
+  }
+  if (tsc.k >= 1) return;
+  tsc.k = Math.min(1, tsc.k + rdt * speed() / tsc.dur);
+  // braking is sharp then soft (time snaps into slow motion and settles); the way back winds up from rest and eases
+  // into full speed, so neither end of a slow-motion beat has a step in it
+  const k = tsc.k, e = tsc.to < tsc.from ? 1 - (1 - k) * (1 - k) : k * k * (3 - 2 * k);
+  timeScale = k >= 1 ? tsc.to : tsc.from + (tsc.to - tsc.from) * e;
+  if (tsc.k >= 1) for (const r of tsc.res.splice(0)) r();
+}
+// into slow motion and back out: the whoosh sounds only when time really changes gear (it used to double up when
+// the catch and the close-up both asked, and to sound "back to speed" after a slow-down that never happened)
+function timeSlow(to, ms, sfx = true) {
+  if (state.skip) return Promise.resolve();
+  if (sfx && tsc.to > .5) SFX.slowIn();
+  return tweenTime(to, ms);
+}
+function timeBack(ms, sfx = true) {
+  if (sfx && tsc.to < .5 && !state.skip) SFX.slowOut();
+  return tweenTime(1, ms);
+}
+// Whatever a round left behind - slow motion, a close-up, the red vignette, the ducked music, the drone - is let go
+// here: at the end of every round and when one fails half way (before, an error left the game in slow motion for good).
+function resetCine() {
+  for (const r of tsc.res.splice(0)) r();
+  tsc.to = 1; tsc.k = 1; timeScale = 1;
+  freezeUntil = 0;
+  cam.track = null; cam.maxZ = CAM_Z;
+  grade.dangerTo = 0; grade.kick = 0;
+  try { SFX.music.duck(1, 600); SFX.music.cue("tension", { on: false }); } catch (err) { /* sound not up yet */ }
 }
 
 /* ---------------------------------------------------------------- cinematic camera */
@@ -321,16 +374,29 @@ function petalsUpdate(dt) {
 }
 
 let last = performance.now();
+let frameErr = "";
 function frame(now) {
-  const rdt = Math.min(0.05, (now - last) / 1000);
+  // The next frame is asked for FIRST: the round's whole script waits on this loop now, so nothing thrown below may
+  // ever stop it. (Before, one failed draw - a sprite that did not load - ended the loop for good: the picture froze
+  // in whatever slow motion it was in.) A failing frame is logged once per kind of error and the canvas put right.
+  requestAnimationFrame(frame);
+  const rdt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
+  flowStep(rdt);                              // the script's holds, then where time is heading, then the world
+  timeStep(rdt);
   const dt = rdt * timeScale * speed() * (now < freezeUntil ? .04 : 1);
   simClock += dt;
   for (let i = simWaiters.length - 1; i >= 0; i--) if (simClock >= simWaiters[i].t) { simWaiters[i].res(); simWaiters.splice(i, 1); }
-  step(dt, rdt);
-  camUpdate(rdt);
-  draw(rdt);   // (draw takes the real frame time: the bomb's swell and the lock flares run in real time)
-  requestAnimationFrame(frame);
+  try {
+    step(dt, rdt);
+    camUpdate(rdt);
+    draw(rdt);   // (draw takes the real frame time: the bomb's swell and the lock flares run in real time)
+  } catch (err) {
+    const msg = String(err && err.message || err);
+    if (msg !== frameErr) { frameErr = msg; console.error(err); }
+    for (let i = 0; i < 24; i++) { g.restore(); gs.restore(); }   // (whatever save() the failed draw left open)
+    g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  }
 }
 
 // Every body falls the same way: gravity, and quadratic air drag that settles it at its own terminal
@@ -343,8 +409,16 @@ const G = 2600;
 const CATCH_V = 140, CATCH_R = 9;
 function catchStep(f, dt) {
   if (f.cy == null || f.rel) return;
-  if (!f.caught && f.y >= f.cy - Math.max(0, f.vy - f.hv) / CATCH_R) f.caught = true;
-  if (f.caught) f.vy = f.hv + (f.vy - f.hv) * Math.exp(-CATCH_R * dt);
+  // (skip pressed while a formation is held: time runs fast again, so the hold sinks that much slower - the fruit stay
+  // on their cells for the cuts that are still to come instead of sliding off the board)
+  const hv = state.skip ? f.hv * .12 : f.hv;
+  if (!f.caught && f.y >= f.cy - Math.max(0, f.vy - hv) / CATCH_R) {
+    f.caught = true;
+    // the catch has weight (visual pass, 2026-12-13): each fruit gives a little as it is stopped, then settles - a small
+    // swell and a decaying wobble (fruitScale), in real time so it reads the same in slow motion
+    if (!state.skip && !REDUCED && f.kickT == null) { f.swellTarget = 1; f.kickT = performance.now() / 1000; f.kickA = .07; }
+  }
+  if (f.caught) f.vy = hv + (f.vy - hv) * Math.exp(-CATCH_R * dt);
 }
 function integrate(b, dt) {
   const gg = b.g || G, k = gg / (b.vt * b.vt);
@@ -480,7 +554,7 @@ function step(dt, rdt) {
   stainFade += rdt;
   if (stainFade > 0.5) {         // (lag pass, 2026-11-18: one full-canvas pass every half second, same fade rate)
     stainFade = 0;
-    gs.save(); gs.globalCompositeOperation = "destination-out"; gs.fillStyle = "rgba(0,0,0,0.058)"; gs.fillRect(0, 0, W, H); gs.restore();
+    gs.save(); gs.globalCompositeOperation = "destination-out"; gs.fillStyle = state.frenzy ? "rgba(0,0,0,0.09)" : "rgba(0,0,0,0.058)"; gs.fillRect(0, 0, W, H); gs.restore();   // (faster in the frenzy: a cut every wave)
   }
 }
 let stainFade = 0;
@@ -538,7 +612,7 @@ function fruitScale(f, rdt, now) {
   return s;
 }
 function draw(rdt = 0) {
-  mbK = MB_SHUTTER * timeScale;
+  mbK = MB_SHUTTER * timeScale * speed() * (performance.now() < freezeUntil ? .04 : 1);   // (the blur follows the world's real speed)
   const nowS = performance.now() / 1000;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.clearRect(0, 0, W, H);
@@ -727,7 +801,7 @@ function drawChains() {
 
 // one frame of an FX sheet (Blender renders packed by tools/pack_splash.py), sized, turned and faded
 function drawSheet(b, img, m, glow) {
-  if (!img || !m || !img.complete) return;
+  if (!img || !m || !img.complete || !img.naturalWidth) return;   // (not loaded, or failed to: nothing to draw)
   const k = Math.min(.999, b.t / b.dur), f = Math.floor(k * m.frames), C = m.cell;
   const sy = Math.floor(f / m.cols) * C;
   g.save();
@@ -813,10 +887,12 @@ function drawPop(p) {
   g.scale(s, s);
   g.font = `${p.px}px "Gang of Three", Fredoka, sans-serif`;
   g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+  const tw = g.measureText(p.text).width;
+  g.save(); g.globalAlpha *= .5; FX.textGlow(g, "#000000", tw * 1.35 + p.px * 1.2, p.px * 2.1); g.restore();   // (a soft dark pool: it reads over juice and sparks)
   g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha *= .38;
-  FX.textGlow(g, p.col, g.measureText(p.text).width * 1.4 + p.px, p.px * 2.3);
+  FX.textGlow(g, p.col, tw * 1.4 + p.px, p.px * 2.3);
   g.restore();
-  g.lineWidth = p.px * .22; g.strokeStyle = "#1a0b04"; g.strokeText(p.text, 0, 0);
+  g.lineWidth = p.px * .26; g.strokeStyle = "#1a0b04"; g.strokeText(p.text, 0, 0);
   const gr = g.createLinearGradient(0, -p.px * .5, 0, p.px * .5);
   gr.addColorStop(0, "#ffffff"); gr.addColorStop(.45, p.col); gr.addColorStop(1, shade(p.col, -.35));
   g.fillStyle = gr; g.fillText(p.text, 0, 0);
@@ -936,6 +1012,17 @@ function lensSprite(i, col) {
   tx.globalCompositeOperation = "multiply"; tx.fillStyle = col; tx.fillRect(0, 0, n, n);   // colour x the liquid's shading
   tx.globalCompositeOperation = "destination-in"; tx.drawImage(src, ox, oy, w, h);         // back to its own outline
   tx.globalCompositeOperation = "source-over";
+  // shaded like a thick drop lit from the top left (visual pass, 2026-12-13): a pale sheen high and left, a darker
+  // belly low and right, and a bright rim on the lit edge (the shape less a copy of itself nudged away from the light)
+  tx.globalCompositeOperation = "source-atop";
+  const sg = tx.createLinearGradient(n * .2, n * .14, n * .84, n * .9);
+  sg.addColorStop(0, "rgba(255,255,255,.3)"); sg.addColorStop(.42, "rgba(255,255,255,0)"); sg.addColorStop(.56, "rgba(0,0,0,0)"); sg.addColorStop(1, "rgba(0,0,0,.44)");
+  tx.fillStyle = sg; tx.fillRect(0, 0, n, n);
+  const [rm, rx] = mk();
+  rx.drawImage(t, 0, 0); rx.globalCompositeOperation = "destination-out"; rx.drawImage(t, n * .013, n * .017);
+  rx.globalCompositeOperation = "source-in"; rx.fillStyle = "#fff"; rx.fillRect(0, 0, n, n);
+  tx.globalCompositeOperation = "lighter"; tx.globalAlpha = .55; tx.drawImage(rm, 0, 0);
+  tx.globalCompositeOperation = "source-over"; tx.globalAlpha = 1;
   const gl = glintsOf(src);
   if (gl) { tx.globalAlpha = .9; tx.drawImage(gl, ox, oy, w, h); }                       // and its gloss on top
   if (PHONE || !("filter" in tx)) { lensCache.set(key, t); return t; }
@@ -979,8 +1066,10 @@ function drawLens() {
     }
     const st = lensSprite(L.splat, L.col);
     if (st) {
+      const sh = lensSprite(L.splat, "#000000");           // its shadow on the scene behind the glass, low and right
+      if (sh) { g.save(); g.translate(L.x + R * .045, L.y + R * .07); g.rotate(L.ang); g.globalAlpha = .26 * fade; g.drawImage(sh, -R, -R, R * 2, R * 2); g.restore(); }
       g.save(); g.translate(L.x, L.y); g.rotate(L.ang);
-      g.globalAlpha = .82 * fade; g.drawImage(st, -R, -R, R * 2, R * 2);
+      g.globalAlpha = .86 * fade; g.drawImage(st, -R, -R, R * 2, R * 2);
       g.restore();
     }
     // the light catching the wet juice on the glass: a soft glint up and left of its heart
@@ -1126,7 +1215,7 @@ async function swipe(x0, y0, x1, y1, ms, glow = "#7fd4ff", w = 14, path = null) 
   const b = { x0, y0, x1, y1, cx, cy, path, dur: ms / 1000, age: 0, glow, w };
   world.blades.push(b);
   SFX.swoosh();
-  await new Promise(res => setTimeout(res, ms / speed()));
+  await sleep(ms);
 }
 
 /* slash a line of cells: the blade enters before the first and leaves after the last */
@@ -1134,8 +1223,10 @@ async function slashLine(cells, glow, style = "half") {
   const fr = cells.map(([r, c]) => world.fruit.find(o => o.r === r && o.c === c && !o.gone && o.wave === curWave));
   const ms = 100 + 20 * cells.length;
   // aim where each fruit will be when the blade reaches it (they keep falling while it travels)
-  // (the blade runs in real time; in slow motion the fruit only move timeScale as far meanwhile)
-  const at = (i, t) => (t *= timeScale, fr[i] ? { x: fr[i].x + fr[i].vx * t, y: fr[i].y + fr[i].vy * t + .5 * (fr[i].g || G) * t * t } : cell(...cells[i]));
+  // (the blade runs in real time; in slow motion the fruit only move timeScale as far meanwhile - and if time is
+  // still easing towards its target, about half way between the two)
+  const tsAim = tsc.k < 1 ? (timeScale + tsc.to) / 2 : timeScale;
+  const at = (i, t) => (t *= tsAim, fr[i] ? { x: fr[i].x + fr[i].vx * t, y: fr[i].y + fr[i].vy * t + .5 * (fr[i].g || G) * t * t } : cell(...cells[i]));
   let pts = cells.map((_, i) => at(i, 0));
   for (let pass = 0; pass < 2; pass++) {
     const a = pts[0], b = pts[pts.length - 1], len = Math.hypot(b.x - a.x, b.y - a.y) + S * 1.6;
@@ -1149,7 +1240,7 @@ async function slashLine(cells, glow, style = "half") {
   const segs = pts.length + 1;
   pts.forEach((p, i) => {
     const prev = i ? pts[i - 1] : { x: x0, y: y0 }, nx = pts[i + 1] || { x: x1, y: y1 };
-    setTimeout(() => slice(fr[i], nx.x - prev.x, nx.y - prev.y, style), (i + 1) / segs * ms / speed());
+    later((i + 1) / segs * ms, () => slice(fr[i], nx.x - prev.x, nx.y - prev.y, style));   // (on the blade's own clock)
   });
   await blade;
 }
@@ -1244,8 +1335,7 @@ async function playWave(e) {
   }
   if (catchIt && e.wins.length && sc0.length < 2) {
     await near;
-    tweenTime(slowTo, 300);
-    if (!e.frenzy) SFX.slowIn();
+    timeSlow(slowTo, 300, !e.frenzy);
     SFX.music.duck(e.frenzy ? .75 : .5, 500);
     ring(W / 2, GY + 2 * S, "#ffe2a8", S * .6, S * 4.4, .7, 3, .28);   // time slows: a ripple out of the board
   }
@@ -1264,7 +1354,8 @@ async function playWave(e) {
   }
   const sc = e.scatters || [];
   let starsCut = false;
-  if (sc.length >= 2 && !state.skip) starsCut = await starCinematic(sc, fruits);
+  // (lines to cut after the stars: the close-up hands over to theirs without time going back to speed in between)
+  if (sc.length >= 2 && !state.skip) starsCut = await starCinematic(sc, fruits, e.wins.length ? slowTo : 1);
   else if (sc.length) {
     SFX.chime(sc.length);
     for (const [r, c] of sc) { const f = fruitAt(fruits, r, c); ring(f.x, f.y, "#ffd84a", S * .3, S * .8, .6, 6); FX.ping(f); }
@@ -1286,12 +1377,12 @@ async function playWave(e) {
       wm += p.value; peachAt.push(q);
       const now = wm;
       flyTo(q.x, q.y, $("fsMult"), `x${p.value}`, "#9ad7ff");
-      setTimeout(() => paintMult(now, true), 540 / speed());
+      later(540, () => paintMult(now, true));
     } else {
       pop(q.x, q.y, T("BOMB CHANCE RESET"), "#d8f6ff", S * .3, 1.3, 70);
       SFX.freeze();
       frost();
-      setTimeout(() => setBomb(p.bombChance, true), 520 / speed());
+      later(520, () => setBomb(p.bombChance, true));
     }
     await sleep(40);
   }
@@ -1339,9 +1430,8 @@ async function playWave(e) {
   const cine = e.wins.length && !state.skip;
   if (cine) {
     const solo = !e.frenzy && e.wins.length <= 3;
-    if (timeScale > slowTo + .05) {                   // (not already slowed as it landed: after the star close-up)
-      tweenTime(slowTo, 300);
-      if (!e.frenzy) SFX.slowIn();
+    if (tsc.to > slowTo + .01) {                      // (not already slowing as it landed: a wave caught without the early slow-down)
+      timeSlow(slowTo, 300, !e.frenzy);
       SFX.music.duck(e.frenzy ? .75 : .5, 500);
     }
     // one gentle push-in on everything that pays, held for the whole wave (owner, 2026-12-04: the camera panning
@@ -1367,8 +1457,7 @@ async function playWave(e) {
     }
     camFocus(null);
     SFX.music.duck(1, 800);
-    if (!e.frenzy) SFX.slowOut();
-    await tweenTime(1, 420);
+    await timeBack(420, !e.frenzy);
   } else {
     for (const w of e.wins) await cutLine(w);
   }
@@ -1391,14 +1480,14 @@ async function playWave(e) {
     } else {
       for (const q of peachAt) pop(q.x, q.y + S * .4, T("NO LINE"), "#9aa6b2", Math.max(16, S * .2), .9, 30);
     }
-    setTimeout(() => paintMult(1), (e.wins.length ? 1300 : 700) / speed());
+    later(e.wins.length ? 1300 : 700, () => paintMult(1));
   }
   // 3+ star fruit: they burst and the frenzy is on (unless the star cinematic already cut them)
   if (sc.length >= 3 && !starsCut) {
     for (const [r, c] of sc) {
       const f = fruitAt(fruits, r, c);
       swipe(f.x - S * .6, f.y - S * .6, f.x + S * .6, f.y + S * .6, 110, "#ffd84a", 18);
-      setTimeout(() => slice(f, 1, 1), 55 / speed());
+      later(55, () => slice(f, 1, 1));
       await sleep(70);
     }
   }
@@ -1416,13 +1505,13 @@ async function playWave(e) {
 // faster and faster. Two stars is a tease - so close - and time comes back. Three or more: a riser builds, a beat
 // of silence, then one hard hit - flash, taiko, impact, every star cut at once, a gong - and back to speed for
 // the lines and the frenzy. Returns whether it cut the stars. (Skip plays the plain version.)
-async function starCinematic(sc, fruits) {
+async function starCinematic(sc, fruits, stay = 1) {
   const stars = sc.map(([r, c]) => fruitAt(fruits, r, c)).filter(Boolean);
   if (!stars.length) return false;
   const big = stars.length >= 3;
-  SFX.slowIn(); SFX.music.duck(big ? .35 : .6, 900);
+  SFX.music.duck(big ? .35 : .6, 900);
   SFX.music.cue("tension", { on: true });          // a low drone holds under the stars
-  tweenTime(big ? .06 : .12, 420);
+  timeSlow(big ? .06 : .12, 420);
   cam.maxZ = big ? 1.55 : 1.4;
   camFocus(stars);
   await sleep(700);                                   // the camera glides in
@@ -1439,8 +1528,11 @@ async function starCinematic(sc, fruits) {
   }
   if (!big) {                                         // a tease: two stars, time comes back
     await sleep(260);
-    camFocus(null); SFX.slowOut(); SFX.music.duck(1, 1200); SFX.music.cue("tension", { on: false });
-    await tweenTime(1, 700);
+    cam.maxZ = CAM_Z;
+    SFX.music.cue("tension", { on: false });
+    // `stay`: the lines' own slow motion follows, so time eases across to it instead of running up to speed and back
+    if (stay < 1) { SFX.music.duck(.5, 900); await tweenTime(stay, 500); }
+    else { camFocus(null); SFX.music.duck(1, 1200); await timeBack(700); }
     return false;
   }
   SFX.music.duck(0, 300); SFX.music.cue("tension", { on: false });   // a beat of silence...
@@ -1454,13 +1546,13 @@ async function starCinematic(sc, fruits) {
     shock(cx, cy, S * 5, .6, "#ffe27a", S * .5); }
   stars.forEach((f, i) => {
     swipe(f.x - S * .7, f.y - S * .7, f.x + S * .7, f.y + S * .7, 90, "#ffd84a", 20);
-    setTimeout(() => { slice(f, 1, 1); ring(f.x, f.y, "#fff2b0", S * .2, S * 1.6, .7, 12); }, (30 + i * 25) / speed());
+    later(30 + i * 25, () => { slice(f, 1, 1); ring(f.x, f.y, "#fff2b0", S * .2, S * 1.6, .7, 12); });
   });
-  setTimeout(() => SFX.gong(), 160 / speed());
+  later(160, () => SFX.gong());
   await sleep(650);                                   // the juice hangs in the air
   cam.maxZ = CAM_Z;
-  camFocus(null); SFX.slowOut(); SFX.music.duck(1, 1500);
-  await tweenTime(1, 800);
+  if (stay < 1) { SFX.music.duck(.5, 1200); await tweenTime(stay, 600); }
+  else { camFocus(null); SFX.music.duck(1, 1500); await timeBack(800); }
   return true;
 }
 
@@ -1471,13 +1563,13 @@ function sideFruit(e) {
     const f = { id: s.sym, r: -1, c: -1, wave: -1, vt: 2200, x: fromL ? -S : W + S, y, vx: (fromL ? 1 : -1) * (W * .9 + Math.random() * 200),
                 vy: -500 - Math.random() * 300, rot: 0, vr: (Math.random() - .5) * 6, spin: Math.random() * 7, vs: 5, size: S * .85 * (SIZE[s.sym] || 1) * FRUIT_SCALE, delay: i * 0.07 };
     world.fruit.push(f);
-    setTimeout(() => {
+    later(420 + i * 70 + Math.random() * 120, () => {
       if (f.gone) return;
       swipe(f.x - S * .5, f.y + S * .4, f.x + S * .5, f.y - S * .4, 90, "#ffb347", 10);
       slice(f, 1, -.8);
       SFX.music.cue("side");
       pop(f.x, f.y, fmt(fromHundredths(s.win)), "#ffe9a8", Math.max(16, S * .2), .8, 30);
-    }, (420 + i * 70 + Math.random() * 120) / speed());
+    });
   });
 }
 
@@ -1510,9 +1602,9 @@ async function bombWave(e, fruits, blk) {
   // enough that, left to fall while the camera glides in, it was under the HUD bar by its first tick (QA, 2026-12-03)
   b.mode = "held"; b.vx = b.vy = 0; b.vr *= .3; b.vs = Math.sign(b.vs || 1) * .45;
   if (cine) {
-    SFX.slowIn(); SFX.music.duck(.3, 700);
+    SFX.music.duck(.3, 700);
     SFX.music.cue("tension", { on: true });
-    tweenTime(.07, 380);
+    timeSlow(.07, 380);
     cam.maxZ = 1.7;
     camFocus([b]);
     await sleep(620);                                 // the camera settles on the bomb
@@ -1534,9 +1626,9 @@ async function bombWave(e, fruits, blk) {
   b.gone = true;
   grade.dangerTo = 0; grade.danger *= .3; grade.kick = 0; grade.warm = 1;
   if (cine) {                                         // ...and back out with the blast: a fast release, a punch
-    cam.maxZ = CAM_Z; cam.fast = true; camFocus(null); SFX.slowOut();
-    tweenTime(1, 260);
+    cam.maxZ = CAM_Z; cam.fast = true; camFocus(null);
   }
+  timeBack(260);                                      // (the one tween: nothing left running to pull time back down)
   hitStop(80);
   camPunch(.08);
   SFX.boom(); SFX.impact(); SFX.music.cue("bomb");
@@ -1571,9 +1663,8 @@ async function bombWave(e, fruits, blk) {
     f.vx = dx / d * (900 + Math.random() * 500); f.vy = dy / d * (900 + Math.random() * 500) - 300; f.vr *= 4;
   }
   blk.released = true;
-  timeScale = 1;
   banner(T("BOOM!"), T("The frenzy is over"), "bomb");
-  if (cine) setTimeout(() => SFX.music.duck(1, 1600), 700);
+  if (cine) later(700, () => SFX.music.duck(1, 1600));
   await sleep(1300);
   hideBanner();
 }
@@ -1583,21 +1674,112 @@ let frenzyWin = 0;
 // what the frenzy did, for the summary line under the total win (cinematic pass): waves survived, multiplier
 // peaches sliced, the best single wave (hundredths of the bet, as the events carry it)
 const frenzyStats = { waves: 0, peaches: 0, best: 0, xtreme: false };
-// A katana stroke across the whole screen with a flash behind it: the cut into the frenzy and back out of it
-async function slashWipe(col = "#ffd84a") {
-  if (state.skip || REDUCED) return;
+// Which room the hall is (index.html: the regraded plates inside #bg): "" the red hall, "indigo" Fruit Frenzy,
+// "magenta" Xtreme Frenzy, "gold" the win screens. A plate is fetched and decoded before it fades in over the wall, so
+// it never pops in half-loaded; one that is no longer shown is hidden again once it has faded (not kept decoded).
+const ROOMS = { indigo: ["roomIndigo", "hall_frenzy"], magenta: ["roomMagenta", "hall_xtreme"], gold: ["roomGold", "hall_win"] };
+const roomWarm = {}, introWall = {};
+let roomNow = "";
+// a picture loaded AND decoded before anything shows it (so it is whole on the frame it appears, never a late arrival);
+// resolves either way - a plate that cannot be had leaves the red hall up
+const pictureReady = (im, src) => new Promise(res => {
+  im.addEventListener("load", () => { if (im.decode) im.decode().then(res, res); else res(); }, { once: true });
+  loadImg(im, src, 2, res);
+});
+// A room's plate is the <img> itself, fetched once into the very element that shows it (a CSS background was asked for
+// again when first shown, and came late behind the sounds on a slow line). The frenzy rooms also keep a copy for the
+// bonus card to stand in (bonusIntro). Asked for again only when the screen has turned (the tall plate).
+function warmRoom(name) {
+  if (!ROOMS[name]) return Promise.resolve();
+  const el = $(ROOMS[name][0]), src = `assets/scene/${ROOMS[name][1]}${matchMedia("(orientation: portrait)").matches ? "_tall" : ""}.webp`;
+  if (!el) return Promise.resolve();
+  if (el.dataset.src !== src) {
+    el.dataset.src = src;
+    roomWarm[name] = pictureReady(el, src);
+    if (name !== "gold") { const w = new Image(); w.alt = ""; introWall[name] = w; pictureReady(w, src); }
+  }
+  return roomWarm[name];
+}
+addEventListener("resize", () => { if (roomNow) warmRoom(roomNow); });
+function setRoom(name) {
+  roomNow = name;
+  if (name) document.body.dataset.room = name; else delete document.body.dataset.room;
+  for (const k of Object.keys(ROOMS)) {
+    const el = $(ROOMS[k][0]);
+    if (!el || k === name || el.hidden) continue;
+    el.classList.remove("on");
+    setTimeout(() => { if (!el.classList.contains("on")) el.hidden = true; }, 800);
+  }
+  if (!name) return;
+  const el = $(ROOMS[name][0]);
+  if (!el) return;
+  $("bg").insertBefore(el, $("bulbs"));                     // (the newest room lies over the one it fades in on)
+  warmRoom(name).then(() => { if (roomNow !== name) return; el.hidden = false; void el.offsetWidth; el.classList.add("on"); });
+}
+const hexRGB = hex => { const n = parseInt(hex.slice(1, 7), 16); return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`; };
+// The cut (index.html #cut): two lacquer leaves stand shut along the blade's own line, glowing at the seam, while the
+// scene behind them changes (`under`), then slip apart and fall away. Resolves as they start to part.
+function cutLeaves(ang, col, under, hold = 190, open = 520) {
+  const el = $("cut");
+  return new Promise(res => {
+    const change = () => { if (under) { try { under(); } catch (err) { console.error(err); } } };
+    if (!el) { change(); res(); return; }
+    el.style.setProperty("--ca", (ang * 180 / Math.PI).toFixed(2) + "deg");
+    el.style.setProperty("--cc", hexRGB(col));
+    el.style.setProperty("--cd", (open / 1000 / speed()).toFixed(3) + "s");
+    el.className = "on shut";
+    later(70, change);
+    later(hold, () => { el.className = "on open"; res(); });
+    later(hold + open + 40, () => { if (el.className === "on open") el.className = ""; });
+  });
+}
+// A katana stroke across the whole screen, a flash, and the screen comes apart along the stroke: the cut into the
+// frenzy, back out of it, and into a big win. `under` changes the scene while the leaves are shut. (Skip and reduced
+// motion change the scene straight away.)
+async function slashWipe(col = "#ffd84a", under = null) {
+  if (state.skip || REDUCED) { if (under) under(); return; }
   SFX.swordDraw(); SFX.swoosh();
-  const y0 = H * (.78 + Math.random() * .1), y1 = H * (.12 + Math.random() * .1);
-  const w = swipe(-S * 1.5, y0, W + S * 1.5, y1, 230, col, Math.max(26, S * .32));
-  setTimeout(() => {
+  // (through the middle of the screen, so the leaves meet on the blade's line)
+  const d = H * (.3 + Math.random() * .06) * (Math.random() < .5 ? 1 : -1), x0 = -S * 1.5, x1 = W + S * 1.5, y0 = H / 2 + d, y1 = H / 2 - d;
+  const w = swipe(x0, y0, x1, y1, 230, col, Math.max(26, S * .32));
+  let parted = null;
+  later(150, () => {
     const fl = $("flash");
-    fl.style.transition = "none"; fl.style.opacity = ".7";
-    requestAnimationFrame(() => { fl.style.transition = "opacity .5s ease-out"; fl.style.opacity = "0"; });
+    fl.style.transition = "none"; fl.style.opacity = ".8";
+    requestAnimationFrame(() => { fl.style.transition = "opacity .45s ease-out"; fl.style.opacity = "0"; });
     shake = Math.max(shake, .35); camPunch(.05);
     shock(W / 2, H / 2, Math.hypot(W, H) * .6, .55, col, S * .5);
-  }, 150 / speed());
+    parted = cutLeaves(Math.atan2(y1 - y0, x1 - x0), col, under);
+  });
   await w;
-  await sleep(160);
+  await sleep(20);
+  if (parted) await parted;
+  await sleep(120);
+}
+// Into and out of the frenzy's room: everything that changes with it, done in one go under the cut
+function enterFrenzy(e) {
+  document.body.classList.add("frenzy");
+  document.body.classList.toggle("xf", !!e.xtreme);
+  setRoom(e.xtreme ? "magenta" : "indigo");
+  fitMeters();
+  FX.setFrenzy(e.xtreme ? 2 : 1);
+  const card = $("fsCard");
+  card.classList.remove("leaving");
+  card.classList.toggle("x", !!e.xtreme);
+  paintFs(0, e.maxWaves || 50, e.mult || 1, e.bombChance || .05);
+  card.classList.add("on");
+}
+function leaveFrenzy() {
+  document.body.classList.remove("frenzy", "xf");
+  setRoom("");
+  fitMeters();
+  FX.setFrenzy(0);
+  frostOff();
+  const card = $("fsCard");
+  if (card.classList.contains("on")) {
+    card.classList.add("leaving");
+    setTimeout(() => card.classList.remove("on", "leaving"), 380);
+  }
 }
 async function frenzyStart(e) {
   state.frenzy = true;
@@ -1607,12 +1789,12 @@ async function frenzyStart(e) {
   SFX.gong(); SFX.taiko();
   SFX.music.cue("bonusStart");
   setTimeout(() => SFX.music.play("frenzy", 2.6), 600);
-  await slashWipe(e.xtreme ? "#ff6ab0" : "#ffd84a");
-  await bonusIntro(e);
-  document.body.classList.add("frenzy");
-  document.body.classList.toggle("xf", !!e.xtreme);
-  fitMeters();
-  FX.setFrenzy(e.xtreme ? 2 : 1);
+  warmRoom(e.xtreme ? "magenta" : "indigo");              // (fetched while the blade is still crossing)
+  const intro = bonusIntro(e);
+  // the cut: behind the shut leaves the hall becomes the frenzy's room and the bonus card comes up, so the leaves part
+  // on the card already standing in the new room
+  await slashWipe(e.xtreme ? "#ff6ab0" : "#ffd84a", () => { enterFrenzy(e); intro.show(); });
+  await intro.done;
 }
 
 // The bonus lands (orleans' bonusIntro, in our paint): the game fades to black, the wall comes up with the
@@ -1628,77 +1810,69 @@ function bonusHow(e) {
     `<p>${T("Survive all 50 waves to slice the")} <b>${T("Gold Melon")}</b>.</p>`;
 }
 function bonusIntro(e) {
-  return new Promise(resolve => {
-    const x = !!e.xtreme;
-    const wrap = document.createElement("div");
-    wrap.className = "bonusintro" + (x ? " x" : "");
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-label", x ? "Xtreme Frenzy" : "Fruit Frenzy");
-    wrap.innerHTML =
-      `<div class="wall"></div>` +
-      `<div class="inner"><div class="bstack">` +
-        `<div class="blogo">${fnHTML(x ? "Xtreme Frenzy" : "Fruit Frenzy", x ? "pink shine" : "red shine")}</div>` +
-        `<div class="byou">${fnHTML(T("Up to"), "white")}</div>` +
-        `<div class="bnum" aria-label="${e.maxWaves || 50}"><i class="brays" aria-hidden="true"></i><div class="bfig">${numeralRow(String(e.maxWaves || 50))}</div></div>` +
-        `<div class="bfs">${fnHTML(T("Frenzy waves"), "gold")}</div>` +
-        `<div class="bhow">${bonusHow(e)}</div>` +
-        `<div class="bcont">${T("Click or press Space to continue")}</div>` +
-      `</div></div>`;
+  const x = !!e.xtreme;
+  const wrap = document.createElement("div");
+  wrap.className = "bonusintro" + (x ? " x" : "");
+  wrap.setAttribute("role", "dialog");
+  wrap.setAttribute("aria-label", x ? "Xtreme Frenzy" : "Fruit Frenzy");
+  wrap.innerHTML =
+    `<div class="wall"></div>` +                         // (its picture: the room's own plate, put in below)
+    `<div class="inner"><div class="bstack">` +
+      `<div class="blogo">${fnHTML(x ? "Xtreme Frenzy" : "Fruit Frenzy", x ? "pink shine" : "red shine")}</div>` +
+      `<div class="byou">${fnHTML(T("Up to"), "white")}</div>` +
+      `<div class="bnum" aria-label="${e.maxWaves || 50}"><i class="brays" aria-hidden="true"></i><div class="bfig">${numeralRow(String(e.maxWaves || 50))}</div></div>` +
+      `<div class="bfs">${fnHTML(T("Frenzy waves"), "gold")}</div>` +
+      `<div class="bhow">${bonusHow(e)}</div>` +
+      `<div class="bcont">${T("Click or press Space to continue")}</div>` +
+    `</div></div>`;
+  let phase = 0, hold = null, resolve;
+  const done = new Promise(r => { resolve = r; });
+  const stack = wrap.querySelector(".bstack");
+  const plate = introWall[x ? "magenta" : "indigo"];
+  if (plate) wrap.querySelector(".wall").appendChild(plate);
+  const fit = () => stack.style.setProperty("--fit", Math.min(1, wrap.clientHeight * .94 / Math.max(1, stack.offsetHeight)).toFixed(3));
+  const onKey = ev => { if (ev.code !== "Space" && ev.code !== "Enter") return; ev.preventDefault(); ev.stopPropagation(); go(); };
+  const go = () => {
+    if (phase !== 1) return;
+    phase = 2;
+    clearTimeout(hold);
+    document.removeEventListener("keydown", onKey, true);
+    removeEventListener("resize", fit);
+    SFX.tick();
+    // the card lifts away and the lights come up on the very room it stood in (the same plate, live behind it): no
+    // trip through black any more
+    wrap.classList.add("leave");
+    setTimeout(() => {
+      wrap.classList.remove("black");
+      setTimeout(() => { wrap.remove(); resolve(); }, 460);
+    }, 380);
+  };
+  // show(): called under the cut's shut leaves - the card is simply there when they part, its lettering landing
+  const show = () => {
+    if (phase !== 0) return;
     document.body.appendChild(wrap);
-    const stack = wrap.querySelector(".bstack");
-    const fit = () => stack.style.setProperty("--fit", Math.min(1, wrap.clientHeight * .94 / Math.max(1, stack.offsetHeight)).toFixed(3));
     fit();
     if (document.fonts) document.fonts.ready.then(fit);
     addEventListener("resize", fit);
-    let phase = 0, hold = null;
-    const onKey = ev => { if (ev.code !== "Space" && ev.code !== "Enter") return; ev.preventDefault(); ev.stopPropagation(); go(); };
-    const go = () => {
-      if (phase !== 1) return;
-      phase = 2;
-      clearTimeout(hold);
-      document.removeEventListener("keydown", onKey, true);
-      removeEventListener("resize", fit);
-      SFX.tick();
-      wrap.classList.remove("up");
-      setTimeout(() => {
-        const card = $("fsCard");
-        card.classList.remove("leaving");
-        card.classList.toggle("x", x);
-        paintFs(0, e.maxWaves || 50, e.mult || 1, e.bombChance || .05);
-        card.classList.add("on");
-        wrap.classList.remove("black");
-        setTimeout(() => { wrap.remove(); resolve(); }, 520);
-      }, 700);
-    };
     wrap.addEventListener("click", go);
     document.addEventListener("keydown", onKey, true);
-    requestAnimationFrame(() => {
-      wrap.classList.add("black");
-      setTimeout(() => {
-        wrap.classList.add("up");
-        phase = 1;
-        if (state.auto > 0 || state.replay) hold = setTimeout(go, 3200 / speed());
-      }, 520);
-    });
-  });
+    wrap.classList.add("now", "black", "up");              // (.now: no fade-in, the leaves are the transition)
+    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.remove("now")));
+    setTimeout(() => {
+      phase = 1;
+      if (state.auto > 0 || state.replay) hold = setTimeout(go, 3200 / speed());
+    }, 420);
+  };
+  return { show, done };
 }
 async function frenzyEnd(e) {
   if (e.reason !== "bomb") { banner(T("ALL 50 WAVES!"), ""); await sleep(1400); hideBanner(); }
   await sleep(300);
-  await slashWipe("#ffe9a8");                         // the cut back out of the frenzy
   state.frenzy = false;
   state.hadFrenzy = true;
   SFX.music.cue("bonusEnd");
   SFX.music.play("base", 2.8);
-  document.body.classList.remove("frenzy", "xf");
-  fitMeters();
-  FX.setFrenzy(0);
-  frostOff();
-  const card = $("fsCard");
-  if (card.classList.contains("on")) {
-    card.classList.add("leaving");
-    setTimeout(() => card.classList.remove("on", "leaving"), 380);
-  }
+  await slashWipe("#ffe9a8", leaveFrenzy);            // the cut back out of the frenzy: the red hall behind the leaves
   await sleep(300);
 }
 async function finale(e) {
@@ -1813,7 +1987,7 @@ function setWave(e) {
 function setCombo(e) {
   if (e.frenzy) {
     frenzyWin += e.waveWin;
-    if ((e.power || []).some(p => p.kind === "frost")) setTimeout(frostOff, 1400 / speed());
+    if ((e.power || []).some(p => p.kind === "frost")) later(1400, frostOff);
   }
 }
 function flyTo(x, y, el, text, col) {
@@ -1853,36 +2027,10 @@ function addWin(totalHundredths) {
   st();
   el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop");
 }
-async function bigWin(total) {
-  const x = total / bet();
-  if (x < 10) return;
-  const tier = x >= 100 ? "EPIC WIN" : x >= 50 ? "MEGA WIN" : x >= 25 ? "SUPER WIN" : "BIG WIN";
-  // the cut into the win (owner, 2026-12-04: "add transitions"): a katana stroke across the screen, then the banner
-  await slashWipe(x >= 50 ? "#ff6ab0" : "#ffd84a");
-  SFX.taiko(); SFX.music.cue("bigwin");
-  banner(tier, fmt(0));
-  SFX.coinShower();
-  const t0 = performance.now(), dur = Math.min(4500, 1500 + x * 25) / speed();
-  await new Promise(res => {
-    const st = () => {
-      const k = Math.min(1, (performance.now() - t0) / dur);
-      $("bannerSub").textContent = fmt(cents(total * (1 - (1 - k) ** 2)));
-      if (Math.random() < .3) {
-        const jx = Math.random() * W, jy = Math.random() * H * .7, jc = ["#ff3b4e", "#ffd23a", "#7fd61f", "#ff9a12"][Math.floor(Math.random() * 4)];
-        juice(jx, jy, jc, 6, .7);
-        if (Math.random() < .06) lensShot(jx, jy, jc, .8);   // (now and then one at the camera)
-      }
-      k < 1 && !state.skipBig ? requestAnimationFrame(st) : res();
-    };
-    st();
-  });
-  $("bannerSub").textContent = fmt(total);
-  await sleep(1400);
-  hideBanner();
-}
-
 /* ---------------------------------------------------------------- the round */
 async function playEvents(events) {
+  const fs = events.find(e => e.type === "frenzyStart");  // a frenzy is coming this round: its room is asked for now
+  if (fs) warmRoom(fs.xtreme ? "magenta" : "indigo");
   for (const e of events) {
     if (e.type === "wave") await playWave(e);
     else if (e.type === "frenzyStart") await frenzyStart(e);
@@ -1918,16 +2066,23 @@ async function spin(mode = "base") {
   await runRound(rnd);
 }
 
+// The win screen a round has earned: always after a frenzy (with its summary), and for a spin that pays more than
+// OVER_BOARD_AT times the bet (that one is cut into with the katana stroke; the frenzy's own cut has just played).
+async function winScreenFor(payout, stake) {
+  const hadFrenzy = !!state.hadFrenzy;
+  state.hadFrenzy = false;
+  const summary = hadFrenzy ? [[T("Waves"), String(frenzyStats.waves)], [T("Peaches"), String(frenzyStats.peaches)],
+                               [T("Best wave"), fmt(fromHundredths(frenzyStats.best))]] : null;
+  if (!(payout > 0 && (hadFrenzy || payout > OVER_BOARD_AT * stake))) return;
+  // (a fault in the win screen must never leave the round open: the spin button would stay dead)
+  try { await totalWinScreen(payout, { total: hadFrenzy, summary, cut: !hadFrenzy }); } catch (err) { console.error(err); setRoom(""); document.body.classList.remove("winup"); }
+}
 async function runRound(rnd) {
   const events = rnd.events || rnd.state || [];
   try { await playEvents(events); } catch (e) { console.error(e); }
+  resetCine();
   const payout = rnd.payout != null ? rnd.payout : Math.round((rnd.payoutMultiplier || 0) * (rnd.amount || bet()));
-  const hadFrenzy = !!state.hadFrenzy;
-  state.hadFrenzy = false;
-  const stake = rnd.amount || bet();
-  const summary = hadFrenzy ? [[T("Waves"), String(frenzyStats.waves)], [T("Peaches"), String(frenzyStats.peaches)],
-                               [T("Best wave"), fmt(fromHundredths(frenzyStats.best))]] : null;
-  if (payout > 0 && (hadFrenzy || payout > OVER_BOARD_AT * stake)) await totalWinScreen(payout, { total: hadFrenzy, summary });
+  await winScreenFor(payout, rnd.amount || bet());
   try { await RGS.endRound(); } catch (err) { handleError(err); }
   showBalance(RGS.state.balance);
   state.playing = false; state.skip = false;
@@ -3015,6 +3170,10 @@ async function boot() {
   paintVol(); paintAuto(); refreshBet();
   loadedOk();
   await introDone;
+  // the other rooms' plates (~350 KB in all) are fetched once the game is up, so a cut never opens on a room still
+  // loading. Not on a phone: three more decoded pictures it may never show - there a room is fetched when its round
+  // comes (playEvents, the win screen), and fades in a moment after the cut if it is late.
+  if (!PHONE) (window.requestIdleCallback || (f => setTimeout(f, 800)))(() => { for (const k of Object.keys(ROOMS)) warmRoom(k); });
   if (rp.replay) return runReplay(rp);                    // (a replay link: straight to its window)
   await runFeatures();
   // a round left open by a disconnect is finished first
@@ -3038,11 +3197,13 @@ async function runReplay(rp) {
     $("replayPlay").onclick = async () => {
       SFX.unlock();
       $("replayWrap").hidden = true;
-      state.playing = true; setButtons(false);
-      await playEvents(d.state);
+      state.playing = true; state.skip = false; setButtons(false);
+      try { await playEvents(d.state); } catch (e) { console.error(e); }
+      resetCine();
       const pay = Math.round((d.payoutMultiplier || 0) * bet());
-      if (pay > 0) await bigWin(pay);
-      state.playing = false;
+      // (the replay ends on the very win screen the round ended on, not a stand-in banner)
+      try { await winScreenFor(pay, bet()); } catch (e) { console.error(e); }
+      state.playing = false; state.skip = false;
       $("replayResult").hidden = false;
       $("replayResult").textContent = `${T("Win")}: ${fmt(pay)} (${(d.payoutMultiplier || 0).toFixed(2)}x)`;
       $("replayPlay").textContent = T("Play again");

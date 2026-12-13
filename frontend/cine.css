@@ -90,7 +90,7 @@ html.narrow .totalwin .twsum { gap: 12px; font-size: 11px; letter-spacing: .06em
 html.mob *, html.mob *::before, html.mob *::after { filter: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; mix-blend-mode: normal !important; }
 /* The scenery and the full-screen layers are absolute, not fixed (WebKit composites a fixed element on its own; the page
    never scrolls, so it is the same place), and nothing the size of the screen animates at idle. */
-html.mob #bg, html.mob #mid, html.mob canvas.layer, html.mob #edgefx, html.mob #frost, html.mob #flash, html.mob #meters, html.mob #fsCard.wallfs { position: absolute; }
+html.mob #bg, html.mob #mid, html.mob canvas.layer, html.mob #edgefx, html.mob #frost, html.mob #flash, html.mob #cut, html.mob #meters, html.mob #fsCard.wallfs { position: absolute; }
 html.mob #bg::before { display: none; }                       /* the light shafts (a blended, drifting layer 150% wide) */
 html.mob #bulbs { display: none; }                            /* the painted marquee bulbs stay lit, still */
 html.mob #mid .sc, html.mob #mid .lantern i { animation: none; will-change: auto; }

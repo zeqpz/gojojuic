@@ -131,7 +131,7 @@
 .totalwin .twfig img[alt="."], .totalwin .twfig img[alt=","] { margin: 0 -.4vw; }
 .totalwin .twcont { font-family: "Fredoka", sans-serif; font-weight: 700; }
 .totalwin .iconrain { z-index: 0; }
-.totalwin .twin { z-index: 1; }
+.totalwin .twin { z-index: 1; scale: var(--twk, 1); }   /* (--twk: winscreen.js centre(), so the stack fits a short window) */
 /* the figure stands on a torn parchment sheet (Fruit Ninja's results-card feel, our own art) */
 .totalwin .twamount::before { background-image: url("assets/win/paper.webp"); inset: -6% -5%; animation: none; filter: drop-shadow(0 10px 16px rgba(0, 0, 0, .45)); }
 .totalwin .twamount::after { mask-image: url("assets/win/paper.webp"); -webkit-mask-image: url("assets/win/paper.webp"); opacity: .55; }
