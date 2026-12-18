@@ -356,11 +356,13 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
 <link rel="stylesheet" href="cine.css">
 </head>
 <body>
-<div id="bg"><img class="room" id="roomIndigo" alt="" hidden><img class="room" id="roomMagenta" alt="" hidden><img class="room" id="roomGold" alt="" hidden><div id="bulbs" aria-hidden="true"></div></div>
+<div id="bg"><img class="room" id="roomIndigo" alt="" hidden><img class="room" id="roomMagenta" alt="" hidden><img class="room" id="roomGold" alt="" hidden><canvas id="bgBlur" aria-hidden="true"></canvas><div id="bulbs" aria-hidden="true"></div></div>
 <div id="mid" aria-hidden="true">
   <span class="sc lantern l"><i></i><img src="assets/scene/lantern2.webp" alt=""></span><span class="sc lantern r"><i></i><img src="assets/scene/lantern2.webp" alt=""></span>
 </div>
 <canvas id="stain" class="layer"></canvas>
+<!-- the air: strips of mist drifting in front of the wall, and one low in front of the fruit (fxkit.js haze()) -->
+<div id="haze" aria-hidden="true"></div>
 <div id="board" aria-hidden="true"></div>
 <!-- the frenzy multiplier, painted on the wall in white beside the board (no plate): under the fruit -->
 <div id="fsCard" class="wallfs" aria-live="polite">
@@ -386,6 +388,7 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
   </div>
 </div>
 <canvas id="fx" class="layer"></canvas>
+<div id="hazeFront" aria-hidden="true"></div>
 <div id="edgefx" aria-hidden="true"></div>
 <div id="frost"></div>
 <div id="flash"></div>
@@ -521,7 +524,18 @@ document.documentElement.classList.toggle("mob", window.MOBILE);
 <script src="hud.js"></script>
 <script src="rules.js"></script>
 <script src="fxkit.js"></script>
-<script src="game.js"></script>
+<!-- the game, by concern; order matters (game/core.js says why) -->
+<script src="game/core.js"></script>
+<script src="game/world.js"></script>
+<script src="game/render.js"></script>
+<script src="game/slicing.js"></script>
+<script src="game/waves.js"></script>
+<script src="game/frenzy.js"></script>
+<script src="game/round.js"></script>
+<script src="game/ui.js"></script>
+<script src="game/sfx.js"></script>
+<script src="game/intro.js"></script>
+<script src="game/boot.js"></script>
 <script src="winscreen.js"></script>
 </body>
 </html>

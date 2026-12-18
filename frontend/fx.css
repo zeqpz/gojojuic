@@ -34,3 +34,20 @@ body.frenzy.xf #edgefx {
 }
 @keyframes edgePulse { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #bg::before, body.frenzy #edgefx { animation: none; } }
+
+/* The air (2026-12-17, "more blur / mist particles in the air / make the game feel more 3D"): strips of procedural mist
+   (fxkit.js haze()) drifting slowly across the room on the compositor - two behind the fruit, one low in front of them.
+   The camera moves #haze and #hazeFront a little more than the wall (game.js CAM_LAYERS), so a close-up has depth. */
+#haze, #hazeFront { position: fixed; inset: 0; pointer-events: none; }
+#haze { z-index: 2; }                    /* over the wall and its stains, under the fruit */
+#hazeFront { z-index: 3; }               /* (after #fx in the page: over the fruit) */
+#haze .mist, #hazeFront .mist { position: absolute; left: -30%; display: block; will-change: transform; animation: mistDrift linear infinite; }
+#haze .m1 { top: -4%; width: 360%; height: 52%; opacity: .26; animation-duration: 160s; }
+#haze .m2 { top: 40%; width: 300%; height: 64%; opacity: .22; animation-duration: 120s; animation-direction: reverse; }
+#hazeFront .m3 { top: 62%; width: 440%; height: 46%; opacity: .13; animation-duration: 90s; }
+body.frenzy #haze .m1 { opacity: .3; } body.frenzy #haze .m2 { opacity: .26; }
+body.winup #haze, body.winup #hazeFront { opacity: 0; transition: opacity .5s; }
+@keyframes mistDrift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { #haze .mist, #hazeFront .mist { animation: none; } }
+/* depth of field: a soft copy of the wall (game.js dofPaint) fades in over it as the camera closes in */
+#bgBlur { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; opacity: 0; pointer-events: none; will-change: opacity; }

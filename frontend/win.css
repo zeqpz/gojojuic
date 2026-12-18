@@ -143,3 +143,21 @@
 .totalwin .twhead.tier::before, .totalwin .twhead.tier::after { display: none; }
 .totalwin .twlogo { height: 100%; width: auto; max-width: var(--lw); justify-self: center; }
 .totalwin .twsheen { justify-self: center; }
+
+/* ---- the count's stages (2026-12-17) ---- */
+/* a mark lands while the count runs on: the sheet and figure are punched, a ring of light leaves them */
+.totalwin .twamount.punch { animation: twpunch .42s cubic-bezier(.2, 1.4, .35, 1); }
+.totalwin .twamount.landed { animation: twland .6s cubic-bezier(.2, 1.3, .3, 1); }
+.totalwin .twring { position: absolute; left: 50%; top: 50%; width: 40vmin; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none;
+  border: calc(1.6vmin + var(--lvl, 0) * .4vmin) solid rgba(255, 236, 170, .9); box-shadow: 0 0 3vmin rgba(255, 190, 70, .8), inset 0 0 3vmin rgba(255, 190, 70, .6);
+  animation: twring .8s cubic-bezier(.15, .7, .3, 1) forwards; z-index: -1; }
+.totalwin.lvl1 .twring { border-color: rgba(255, 170, 214, .9); box-shadow: 0 0 3vmin rgba(255, 80, 160, .8), inset 0 0 3vmin rgba(255, 80, 160, .6); }
+.totalwin.lvl2 .twring { border-color: rgba(214, 200, 255, .9); box-shadow: 0 0 3vmin rgba(140, 100, 255, .8), inset 0 0 3vmin rgba(140, 100, 255, .6); }
+/* (transform, not scale: the figure's fit-to-width is its inline `scale`; the drop shadow stays in the filter) */
+@keyframes twpunch { 0% { transform: none; } 30% { transform: scale(1.12); } 60% { transform: scale(.97); } 100% { transform: none; } }
+@keyframes twland { 0% { transform: scale(1.22); filter: drop-shadow(rgba(0, 0, 0, .6) 0 8px 18px) brightness(1.6); }
+                    45% { transform: scale(.95); filter: drop-shadow(rgba(0, 0, 0, .6) 0 8px 18px) brightness(1.15); }
+                    75% { transform: scale(1.03); } 100% { transform: none; filter: drop-shadow(rgba(0, 0, 0, .6) 0 8px 18px); } }
+@keyframes twring { 0% { scale: .3; opacity: 1; } 100% { scale: 2.6; opacity: 0; border-width: 2px; } }
+@media (prefers-reduced-motion: reduce) { .totalwin .twamount.punch, .totalwin .twamount.landed, .totalwin .twring { animation: none !important; } .totalwin .twring { display: none; } }
+html.mob .totalwin .twring { box-shadow: none; }

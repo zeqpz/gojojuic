@@ -18,7 +18,7 @@
  *            the room's light (top left, like the fruit): a bright rim where it faces the light, a dark rim away
  *            from it, a sheen and its glints, all fading as it dries. Drips creep down painting as they go, led by
  *            a glossy bead; stray drops leave small elongated stains where they land
- * Loaded before game.js; reads its globals (world, W, H, S, DPR, META, SPRITE, REDUCED) only when called.
+ * Loaded before the game's files (game/*.js); reads their globals (world, W, H, S, DPR, META, SPRITE, REDUCED) only when called.
  * Additive layers are drawn with "lighter". The pool is capped so a busy frenzy stays cheap. */
 "use strict";
 
@@ -164,6 +164,72 @@ const FX = (() => {
     });
   }
 
+  // The air (owner, 2026-12-17: "more blur / mist particles in the air / make the game feel more 3D"). Periodic value
+  // noise, summed over octaves: it tiles side to side with no seam, so a strip of it can drift across the room forever.
+  function mistNoise(w, h, seed, cells = 5, oct = 4) {
+    let s = (seed * 7919) % 233280;
+    const R = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+    const out = new Float32Array(w * h);
+    let amp = 1, tot = 0;
+    for (let o = 0; o < oct; o++) {
+      const cx = cells << o, cy = Math.max(1, Math.round(cells * h / w)) << o, lat = new Float32Array(cx * (cy + 1));
+      for (let i = 0; i < lat.length; i++) lat[i] = R();
+      for (let y = 0; y < h; y++) {
+        const fy = y / h * cy, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * (3 - 2 * ty), r0 = iy * cx, r1 = r0 + cx;
+        for (let x = 0; x < w; x++) {
+          const fx = x / w * cx, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx), x1 = (ix + 1) % cx;
+          const top = lat[r0 + ix] + (lat[r0 + x1] - lat[r0 + ix]) * sx, bot = lat[r1 + ix] + (lat[r1 + x1] - lat[r1 + ix]) * sx;
+          out[y * w + x] += amp * (top + (bot - top) * sy);
+        }
+      }
+      tot += amp; amp *= .5;
+    }
+    for (let i = 0; i < out.length; i++) out[i] /= tot;
+    return out;
+  }
+  // a band of mist: the noise thresholded into soft wisps, fading out at its top and bottom edges (ft, fb: how much of
+  // its height each fade takes). Drawn twice side by side, so the strip can slide one tile and start over unseen.
+  function mistStrip(w, h, seed, col, lo, hi, ft, fb) {
+    const n = mistNoise(w, h, seed), [c, x] = canvas(w * 2, h), img = x.createImageData(w, h), d = img.data, [r, gg, b] = rgbOf(col);
+    for (let y = 0; y < h; y++) {
+      const v = y / (h - 1), band = Math.max(0, Math.min(1, ft ? v / ft : 1, fb ? (1 - v) / fb : 1)), bs = band * band * (3 - 2 * band);
+      for (let xx = 0; xx < w; xx++) {
+        const k = Math.max(0, Math.min(1, (n[y * w + xx] - lo) / (hi - lo))), i = (y * w + xx) * 4;
+        d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = k * k * (3 - 2 * k) * bs * 255;
+      }
+    }
+    x.putImageData(img, 0, 0); x.drawImage(c, 0, 0, w, h, w, 0, w, h);
+    return c;
+  }
+  // The haze: slow strips of mist drifting across the room on the compositor (no drawing per frame) - two behind the
+  // fruit (#haze), one low in front of them (#hazeFront). The camera moves them a little more than the wall, so a
+  // push-in opens up depth between the wall, the air and the fruit. Not on a phone (more big layers), nor with
+  // reduced motion.
+  function haze() {
+    const back = document.getElementById("haze"), front = document.getElementById("hazeFront");
+    if (REDUCED || PHONE || !back || back.childElementCount) return;
+    const strip = (host, cls, w, h, seed, lo, hi, ft, fb) => {
+      const c = mistStrip(w, h, seed, "#fff4e6", lo, hi, ft, fb);
+      c.className = "mist " + cls; c.setAttribute("aria-hidden", "true"); host.appendChild(c);
+    };
+    strip(back, "m1", 320, 110, 3, .4, .82, .45, .45);
+    strip(back, "m2", 320, 130, 11, .38, .8, .3, .5);
+    if (front) strip(front, "m3", 256, 90, 23, .5, .92, .55, .2);
+  }
+  // a puff of mist hanging in the air (the room's), and its sprite: a round of the same noise, soft all round
+  function puff(seed) {
+    return once("puff" + seed, () => {
+      const n = 96, v = mistNoise(n, n, 40 + seed, 3, 3), [c, x] = canvas(n), img = x.createImageData(n, n), d = img.data;
+      for (let y = 0; y < n; y++) for (let xx = 0; xx < n; xx++) {
+        const dx = (xx + .5) / n * 2 - 1, dy = (y + .5) / n * 2 - 1, rr = Math.min(1, Math.hypot(dx, dy)), fall = (1 - rr * rr) ** 2;
+        const k = Math.max(0, Math.min(1, (v[y * n + xx] - .3) / .55)), i = (y * n + xx) * 4;
+        d[i] = 255; d[i + 1] = 246; d[i + 2] = 232; d[i + 3] = k * fall * 255;
+      }
+      x.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
   // a drop of juice, translucent and lit from the top left: light inside, deeper at the rim, a caustic low right where
   // the light comes through, a sharp glint (drawn upright, so the glint stays where the light is)
   function droplet(col) {
@@ -263,7 +329,16 @@ const FX = (() => {
 
   /* ------------------------------------------------------------------ particles */
   const P = [], MAX = PHONE ? 320 : 560, strings = [];
-  function add(p) { if (P.length >= MAX) P.splice(0, 40); p.age = 0; P.push(p); return p; }
+  // quality (lag pass 2, 2026-12-17): 1 normally; the frame loop lowers it while frames run long on a slow machine,
+  // and a share of the loose particles (sparks, smoke, chunks, seeds, glitter) is then simply not made. Beads stay:
+  // the juice strings hang on them. The one returned is still a live object, so a caller may set fields on it.
+  let quality = 1;
+  function add(p) {
+    p.age = 0;
+    if (quality < 1 && p.k !== "bd" && Math.random() > quality) return p;
+    if (P.length >= MAX) P.splice(0, 40);
+    P.push(p); return p;
+  }
   const glitter = (x, y, vx, vy, col, r, life, extra) => add(Object.assign({ k: "gl", x, y, vx, vy, col, r, life, drag: 1.8, grav: 120, tw: rnd(8, 20), ph: rnd(0, TAU) }, extra));
 
   const flashes = [], bolts = [];
@@ -307,9 +382,12 @@ const FX = (() => {
   }
 
   /* ------------------------------------------------------------------ the room */
-  const room = { bokeh: [], dust: [], w: 0, h: 0, mode: 0, nextBolt: 1 };
+  const room = { bokeh: [], dust: [], puffs: [], w: 0, h: 0, mode: 0, nextBolt: 1 };
   function roomInit() {
-    room.w = W; room.h = H; room.bokeh.length = 0; room.dust.length = 0;
+    room.w = W; room.h = H; room.bokeh.length = 0; room.dust.length = 0; room.puffs.length = 0;
+    // mist hanging in the air between the wall and the fruit, drifting (the haze layers are the far, finer mist)
+    for (let i = 0; i < (PHONE ? 3 : 6); i++) room.puffs.push({ x: rnd(0, W), y: rnd(.15, .9) * H, r: rnd(1.6, 3) * S, vx: rnd(-9, 9) || 4, vy: rnd(-2.5, 2.5),
+                                                          a: rnd(.07, .12), ph: rnd(0, TAU), seed: i % 3, rot: rnd(0, TAU), vr: rnd(-.04, .04) });
     for (let i = 0; i < 11; i++) room.bokeh.push({ x: rnd(0, W), y: rnd(0, H), r: rnd(.35, 1.1) * S, vx: rnd(-7, 7), vy: rnd(-5, 3), a: rnd(.05, .1), ph: rnd(0, TAU), col: pick(["#ffd27a", "#ffb35c", "#ffe2a8"]) });
     for (let i = 0; i < 26; i++) room.dust.push({ x: rnd(0, W), y: rnd(0, H), r: rnd(.7, 1.8), vx: rnd(-4, 4), vy: rnd(3, 12), a: rnd(.25, .6), ph: rnd(0, TAU), tw: rnd(1, 3) });
   }
@@ -394,6 +472,7 @@ const FX = (() => {
     }
     // the room
     for (const b of room.bokeh) { b.x = wrap(b.x + b.vx * rdt, -b.r, W + b.r); b.y = wrap(b.y + b.vy * rdt, -b.r, H + b.r); }
+    for (const m of room.puffs) { m.x = wrap(m.x + m.vx * rdt, -m.r, W + m.r); m.y = wrap(m.y + m.vy * rdt, -m.r, H + m.r); m.rot += m.vr * rdt; }
     for (const d of room.dust) { d.x = wrap(d.x + (d.vx + Math.sin(clock() * .7 + d.ph) * 6) * rdt, 0, W); d.y = wrap(d.y + d.vy * rdt, 0, H); }
     if (room.mode) {
       // the frenzy: embers rising off the bottom of the screen
@@ -428,6 +507,15 @@ const FX = (() => {
       ctx.globalAlpha = b.a * (room.mode ? 1.35 : 1) * (.7 + .3 * Math.sin(t * .5 + b.ph));
       ctx.drawImage(bokeh(col), b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
     }
+    ctx.globalCompositeOperation = "source-over";         // the mist: pale, soft, slowly turning as it drifts
+    const B = ctx.getTransform();
+    for (const m of room.puffs) {
+      ctx.globalAlpha = m.a * (room.mode ? 1.25 : 1) * (.75 + .25 * Math.sin(t * .23 + m.ph));
+      place(ctx, B, m.x, m.y, m.rot);
+      ctx.drawImage(puff(m.seed), -m.r, -m.r * .7, m.r * 2, m.r * 1.4);
+    }
+    ctx.setTransform(B);
+    ctx.globalCompositeOperation = "lighter";
     for (const d of room.dust) {
       ctx.globalAlpha = d.a * (.5 + .5 * Math.sin(t * d.tw + d.ph));
       const r = d.r * 3;
@@ -738,7 +826,7 @@ const FX = (() => {
     ctx.restore();
   }
 
-  /* ------------------------------------------------------------------ juice in flight (game.js's world.drops, mists) */
+  /* ------------------------------------------------------------------ juice in flight (game/world.js's world.drops, mists) */
   function drawDrops(ctx, drops) {
     if (!drops.length) return;
     ctx.save();
@@ -771,7 +859,7 @@ const FX = (() => {
   }
 
   /* ------------------------------------------------------------------ events */
-  // a fruit is cut (slice in game.js): juice in strings of beads, chunks, seeds, sparkles; a special one goes off
+  // a fruit is cut (slice in game/slicing.js): juice in strings of beads, chunks, seeds, sparkles; a special one goes off
   function cut(f, dx, dy) {
     if (REDUCED) return;
     const id = f.id, A = AURA[id], m = (META && META.fruit[SPRITE(id)]) || {}, col = m.juice || "#ffffff", R = f.size, k = k1();
@@ -881,9 +969,12 @@ const FX = (() => {
 
   // In front of everything: a few big out-of-focus lights close to the lens. They hang in screen space but move 1.4x
   // as far as the wall when the camera moves, so a close-up reads in three planes (fore, fruit, wall).
-  const fore = [];
+  const fore = [], motes = [];
+  let foreT = 0;
   function drawFore(ctx, cam) {
     if (REDUCED) return;
+    const now = clock(), fdt = foreT ? Math.min(.05, now - foreT) : .016;
+    foreT = now;
     if (!fore.length || fore.w !== W || fore.h !== H) {
       fore.length = 0; fore.w = W; fore.h = H;
       const n = PHONE ? 4 : 7;
@@ -892,11 +983,22 @@ const FX = (() => {
         fore.push({ x: side ? W - rnd(-.04, .14) * W : rnd(-.04, .14) * W, y, r: rnd(.7, 1.5) * S, a: rnd(.05, .1), ph: rnd(0, TAU), vy: rnd(-6, -2),
                     col: pick(["#ffd27a", "#ffb35c", "#ffe2a8"]) });
       }
+      // specks of dust and mist drifting in the air just in front of the lens: soft, out of focus, a few anywhere
+      motes.length = 0;
+      for (let i = 0; i < (PHONE ? 4 : 9); i++) motes.push({ x: rnd(0, W), y: rnd(0, H), r: rnd(.05, .15) * S, a: rnd(.1, .22), ph: rnd(0, TAU),
+                                                          vx: rnd(-10, 10), vy: rnd(-14, -4), sw: rnd(6, 16) });
     }
-    const t = clock(), z = 1 + (cam.z - 1) * 1.4, cx = W / 2 + (cam.x - W / 2) * 1.4, cy = H / 2 + (cam.y - H / 2) * 1.4;
+    const t = now, z = 1 + (cam.z - 1) * 1.4, cx = W / 2 + (cam.x - W / 2) * 1.4, cy = H / 2 + (cam.y - H / 2) * 1.4;
     ctx.save(); ctx.globalCompositeOperation = "lighter";
+    const z2 = 1 + (cam.z - 1) * 1.8, mx = W / 2 + (cam.x - W / 2) * 1.8, my = H / 2 + (cam.y - H / 2) * 1.8;
+    for (const m of motes) {                                 // (nearest of all: they move most when the camera does)
+      m.x = wrap(m.x + (m.vx + Math.sin(t * .6 + m.ph) * m.sw) * fdt, -m.r, W + m.r); m.y = wrap(m.y + m.vy * fdt, -m.r, H + m.r);
+      const x = W / 2 + (m.x - mx) * z2, y = H / 2 + (m.y - my) * z2, r = m.r * z2;
+      ctx.globalAlpha = m.a * (.6 + .4 * Math.sin(t * .9 + m.ph));
+      ctx.drawImage(bokeh(room.mode === 2 ? "#ffc0e6" : room.mode ? "#d8e4ff" : "#ffe9c8"), x - r, y - r, r * 2, r * 2);
+    }
     for (const b of fore) {
-      b.y = wrap(b.y + b.vy * .016, -b.r, H + b.r);
+      b.y = wrap(b.y + b.vy * fdt, -b.r, H + b.r);
       const x = W / 2 + (b.x - cx) * z, y = H / 2 + (b.y - cy) * z, r = b.r * z;
       const col = room.mode === 2 ? "#ff4fa8" : room.mode ? (b.col === "#ffb35c" ? "#8fb0ff" : "#ffc65a") : b.col;
       ctx.globalAlpha = b.a * (.75 + .25 * Math.sin(t * .4 + b.ph)) * (room.mode ? 1.3 : 1);
@@ -931,7 +1033,7 @@ const FX = (() => {
     const r = b.w * 3.2;
     ctx.drawImage(flare(b.glow), hx - r, hy - r, r * 2, r * 2);
   }
-  // the four-point glint of a cut (game.js draws the hot line; this is its star)
+  // the four-point glint of a cut (game/slicing.js draws the hot line; this is its star)
   function glint(ctx, x, y, r, col, ang) {
     const B = ctx.getTransform();
     place(ctx, B, x, y, ang);
@@ -944,7 +1046,8 @@ const FX = (() => {
   // build the sprites while the game loads, so the first special fruit never hitches
   function warm() {
     for (const A of Object.values(AURA)) { glow(A.col); glow(A.hot); flare(A.hot); dot(A.glit); dot(A.hot); if (A.rays) { rays(A.col, 1); rays(A.hot, 2); } if (A.trail) { streak(A.col); streak(A.hot); } }
-    for (const c of ["#ffd27a", "#ffb35c", "#ffe2a8", "#ffae42", "#ff4fa8", "#a35cff"]) bokeh(c);
+    for (const c of ["#ffd27a", "#ffb35c", "#ffe2a8", "#ffae42", "#ff4fa8", "#a35cff", "#ffc0e6", "#d8e4ff", "#ffe9c8"]) bokeh(c);
+    for (let i = 0; i < 3; i++) puff(i);
     for (const c of ["#ffffff", "#7fd4ff", "#ffb347", "#ffe9a8", "#ffe7a0", "#ffe6b8", "#ffd84a"]) { dot(c); flare(c); }
     flare("#ffb43a"); flare("#ffd27a"); rays("#ff7a12", 1); rays("#ffd27a", 2); glow("#5d544c"); glow("#4a3f38"); glow("#fff6e0");
     glow("#ff6a2a"); glow("#fff2d0"); glow("#ffe2a8"); snow(); wetDot();
@@ -954,6 +1057,7 @@ const FX = (() => {
       if (SEEDS[id]) seedSpr(SEEDS[id]);
     }
   }
-  return { update, drawRoom, auraBack, auraFront, drawParts, drawTop, cut, burst, boom, ping, sparkle, bladeHead, glint, textGlow,
-           fuseBurst, lockOn, glowFlash, drawFore, setFrenzy, warm, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, AURA, sprite: { glow, dot, flare, rays, droplet } };
+  const setQuality = q => { quality = q; };
+  return { setQuality, update, drawRoom, auraBack, auraFront, drawParts, drawTop, cut, burst, boom, ping, sparkle, bladeHead, glint, textGlow,
+           fuseBurst, lockOn, glowFlash, drawFore, setFrenzy, warm, haze, mistNoise, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, AURA, sprite: { glow, dot, flare, rays, droplet } };
 })();

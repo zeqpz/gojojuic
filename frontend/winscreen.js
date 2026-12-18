@@ -101,15 +101,19 @@ function hoverWin(host, reach, lag) {
 // Fruit raining behind the figure: orleans' physics toy (gravity, air, spin, round bodies bouncing off each
 // other, walls at the sides, open at the bottom), drawn from our 3D fruit sheets - each body tumbles through
 // its own frames.
+// (2026-12-17: lighter - "so much going on at once" is a reviewers' note on big wins - and in depth: the small ones are
+// further off, darker and slower; it starts as a sprinkle and grows at each mark the count passes: level(i))
 const RAIN_KINDS = ["H1", "H2", "H3", "H4", "L1", "L2", "L3", "L4", "SC", "PW2", "PW3", "PW5", "FRZ"];
 function startIconRain(host) {
-  if (REDUCED || window.MOBILE) return () => {};   // (the phone tier: no full-screen canvas of falling fruit)
+  const none = { stop() {}, level() {} };
+  if (REDUCED || window.MOBILE) return none;        // (the phone tier: no full-screen canvas of falling fruit)
   const layer = document.createElement("canvas");
   layer.className = "iconrain";
   host.prepend(layer);
   const ctx = layer.getContext("2d");
   const GRAVITY = 1250, DRAG_X = 0.5, DRAG_Y = 1.1, BOUNCE = 0.62, SPIN_DRAG = 0.6, SPIN_KICK = 0.9;
-  const PER_SEC = 36, CROWD = 40, MAX = 160;
+  const RATES = [9, 15, 22, 28], CROWD = 14, MAX = 80;
+  let perSec = RATES[0];
   const bodies = [];
   let stopped = false, spawnTimer = null, raf = 0, last = performance.now();
   const width = () => innerWidth, height = () => innerHeight;
@@ -117,8 +121,8 @@ function startIconRain(host) {
   const grow = Math.min(1, Math.max(0.55, width() / 1000));
   const spawn = (above = 0) => {
     if (stopped || bodies.length >= MAX) return;
-    const size = (48 + Math.random() * 62) * grow, r = size * 0.38;
-    bodies.push({
+    const depth = Math.random(), size = (40 + depth * 76) * grow, r = size * 0.38;
+    bodies.push({ depth,
       id: RAIN_KINDS[Math.floor(Math.random() * RAIN_KINDS.length)], size, r, m: r * r,
       k: 1.7 - 1.15 * (size / grow - 48) / 62,
       x: r + Math.random() * Math.max(1, width() - 2 * r), y: -size - Math.random() * above,
@@ -163,24 +167,31 @@ function startIconRain(host) {
     if (layer.width !== cw || layer.height !== ch) { layer.width = cw; layer.height = ch; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    if (bodies.length > 1 && bodies[0].depth > bodies[bodies.length - 1].depth) bodies.sort((p, q) => p.depth - q.depth);   // far ones first
     for (const b of bodies) {   // soft shadows first, so none lies across a fruit
-      ctx.globalAlpha = .28; ctx.fillStyle = "#140902";
+      ctx.globalAlpha = .12 + .16 * b.depth; ctx.fillStyle = "#140902";
       ctx.beginPath(); ctx.ellipse(b.x + b.size * .06, b.y + b.size * .12, b.size * .36, b.size * .32, 0, 0, Math.PI * 2); ctx.fill();
     }
+    for (const b of bodies) drawFruit(ctx, b.id, false, b.spin, b.x, b.y, b.size, b.a, .55 + .45 * b.depth);   // (the far ones paler, in the haze)
     ctx.globalAlpha = 1;
-    for (const b of bodies) drawFruit(ctx, b.id, false, b.spin, b.x, b.y, b.size, b.a);
     raf = requestAnimationFrame(tick);
   };
   const crowd = Math.round((0.7 + Math.random() * 0.6) * CROWD * across());
   for (let i = 0; i < crowd; i++) spawn(700);
-  const stream = () => { spawn(); spawnTimer = setTimeout(stream, (0.4 + Math.random() * 1.2) * 1000 / (PER_SEC * across())); };
+  const stream = () => { spawn(); spawnTimer = setTimeout(stream, (0.4 + Math.random() * 1.2) * 1000 / (perSec * across())); };
   spawnTimer = setTimeout(stream, 200);
   raf = requestAnimationFrame(tick);
-  return () => {
-    stopped = true;
-    clearTimeout(spawnTimer);
-    layer.classList.add("done");
-    setTimeout(() => { cancelAnimationFrame(raf); layer.remove(); }, 400);
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(spawnTimer);
+      layer.classList.add("done");
+      setTimeout(() => { cancelAnimationFrame(raf); layer.remove(); }, 400);
+    },
+    level(i) {                                       // a mark passed: more fruit, and a handful at once
+      perSec = RATES[Math.max(0, Math.min(RATES.length - 1, i))];
+      for (let k = 0; k < 4 + i * 3; k++) spawn(260);
+    },
   };
 }
 
@@ -261,19 +272,21 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
     if (refit) refit.observe(wrap.querySelector(".twfig"));
     document.body.appendChild(wrap);
     centre();                                              // (again now that it can be measured)
-    const stopRain = startIconRain(wrap);
+    const rain = startIconRain(wrap), stopRain = () => rain.stop();
     // light turning slowly behind everything (cine.css; hotter at each mark), under the fruit rain
     if (!REDUCED && !window.MOBILE) { const rays = document.createElement("i"); rays.className = "twrays"; rays.setAttribute("aria-hidden", "true"); wrap.prepend(rays); }
     const step = (ms, fn) => setTimeout(fn, REDUCED ? 0 : ms / speed());
-    let phase = 0, settled = REDUCED, done2 = false, holdTimer = null;
+    let phase = 0, settled = REDUCED, done2 = false, holdTimer = null, hurry = 1;
     const onKey = e => {
       if (e.code !== "Space" && e.code !== "Enter") return;
       e.preventDefault(); e.stopPropagation();
       go();
     };
+    // a press while it counts hurries it on (x4) - each mark still lands - and a second one lands the figure: skipping
+    // never jumps past every stage of a big win (an approval-checklist item)
     const go = () => {
       if (phase !== 1) return;
-      if (!settled) { settled = true; paint(amount); return; }   // first press lands the figure
+      if (!settled) { if (hurry === 1) { hurry = 4; return; } settled = true; paint(amount); return; }
       if (total && !done2) return;
       close();
     };
@@ -305,7 +318,6 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
     const head = wrap.querySelector(".twhead");
     const perBet = bet() > 0 ? amount / bet() : 0;
     const tiers = WIN_TIERS.filter(t => perBet >= t.at);
-    const runMs = REDUCED ? 0 : (2200 + tiers.length * 700) / speed();
     let shown = -1, fitLen = -1, lastTick = 0;
     const paint = v => {
       const s = v >= amount ? fmt(amount) : RGS.money(cents(v), undefined, 0);
@@ -318,6 +330,8 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
       shown = idx;
       if (idx < 0) return;
       const t = tiers[idx];
+      rain.level(idx + 1);
+      stamp(idx);
       showArt(t.art, T(t.label));
       wrap.classList.toggle("lvl1", idx === 1); wrap.classList.toggle("lvl2", idx >= 2);
       setRoom(WIN_ROOMS[Math.min(2, WIN_TIERS.indexOf(t))]);   // each mark changes the room behind it
@@ -328,17 +342,59 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
       head.classList.remove("hit"); restyle(head); head.classList.add("hit");
       SFX.combo(Math.min(3, 2 + idx), 3 + idx);   // a sting a step higher at every mark
     };
+    // The count (2026-12-17): in stages - from nothing to the first mark, from mark to mark, from the last mark to the
+    // amount - each with its own share of the time, so every mark gets its moment while the count runs straight on
+    // through it (it never stops at a mark: a reviewers' note). Each stage is quicker in money than the one before, so
+    // the count gathers pace; the last eases down onto the figure, which lands with a thump (land()).
+    const stops = [0, ...tiers.map(t => t.at * bet()), amount];
+    // (a stage's time goes with how much it multiplies the figure - Big to Mega is x2.7 - so a win just past a mark
+    // does not crawl over its last few cents, which would read as the very stop at a mark this is meant to avoid)
+    const grow = (lo, hi) => Math.max(.3, Math.min(1.25, Math.log(hi / Math.max(1e-9, lo)) / Math.log(40 / 15)));
+    const stageMs = stops.slice(1).map((v, i, a) => (a.length === 1 ? 2100 : i === 0 ? 1150 : (i < a.length - 1 ? 1250 : 1350) * grow(stops[i], v)));
+    const valueAt = ms => {
+      for (let i = 0; i < stageMs.length; i++) {
+        if (ms < stageMs[i]) {
+          const u = ms / stageMs[i], last = i === stageMs.length - 1, first = i === 0;
+          const e = last ? 1 - Math.pow(1 - u, 2.2) : first ? Math.pow(u, 1.35) : u;
+          return stops[i] + (stops[i + 1] - stops[i]) * e;
+        }
+        ms -= stageMs[i];
+      }
+      return amount;
+    };
     const countUp = () => new Promise(done => {
-      if (!runMs) { paint(amount); done(); return; }
-      const t0 = performance.now();
-      const tick = () => {
-        const p = Math.min(1, (performance.now() - t0) / runMs);
-        paint(amount * p * p);
-        if (p < 1 && !settled) requestAnimationFrame(tick);
-        else { settled = true; paint(amount); done(); }
+      if (REDUCED) { paint(amount); land(); done(); return; }
+      let t = 0, last = performance.now();
+      const tick = now => {
+        t += Math.min(50, now - last) * speed() * hurry; last = now;
+        const v = valueAt(t);
+        if (v < amount && !settled) { paint(v); requestAnimationFrame(tick); }
+        else { settled = true; paint(amount); land(); done(); }
       };
       requestAnimationFrame(tick);
     });
+    // a mark lands while the count runs on: the figure is punched, a ring of light leaves it
+    const twam = wrap.querySelector(".twamount");
+    const stamp = lvl => {
+      if (REDUCED) return;
+      twam.classList.remove("punch"); restyle(twam); twam.classList.add("punch");
+      const rg = document.createElement("i");
+      rg.className = "twring"; rg.style.setProperty("--lvl", lvl); rg.setAttribute("aria-hidden", "true");
+      wrap.querySelector(".twin").appendChild(rg);
+      setTimeout(() => rg.remove(), 900);
+    };
+    // the figure lands: a heavier punch, a flash, a burst of sparks off the sheet
+    let landed = false;
+    const land = () => {
+      if (landed) return;
+      landed = true;
+      if (REDUCED) return;
+      twam.classList.remove("punch"); twam.classList.add("landed");
+      const flash = wrap.querySelector(".twflash");
+      if (flash) { flash.style.setProperty("--flash", tiers.length ? .38 : .22); flash.classList.remove("go"); restyle(flash); flash.classList.add("go"); }
+      sparkBurst(twam, { n: 16 + tiers.length * 8, reach: 1.1 + tiers.length * .15, colors: ["#ffffff", "#FFE39A", "#ffb21f", "#ff7a12"] });
+      SFX.coin && SFX.coin(5);
+    };
     const roomBefore = roomNow;
     warmRoom("gold"); for (let i = 1; i <= tiers.length - 1 && i < WIN_ROOMS.length; i++) warmRoom(WIN_ROOMS[i]);
     const enter = () => {
@@ -361,10 +417,10 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
           holdTimer = setTimeout(close, (REDUCED ? 1200 : tiers.length ? 2400 : 1500) / speed());
           return;
         }
-        step(700, () => {
+        step(560, () => {
           if (phase !== 1) return;
           wrap.classList.add("swap");
-          step(REDUCED ? 0 : 360, () => {
+          step(REDUCED ? 0 : 300, () => {
             if (phase !== 1) return;
             showArt("win/total_win.webp", T("Total win"));
             head.classList.remove("blank", "tier");
