@@ -144,6 +144,10 @@ async function loadArt(progress) {
       return t;
     } catch (e) { return bm; }
   };
+  // the photographed juice splashes and flesh (tools/gen_splash.py, gen_chunks.py: ~3.8 MB, ~1 MB on a phone): after
+  // the fruit, so they don't share the line with them, and not waited for - each becomes a GPU texture as it lands (they
+  // are scaled every frame), and until then its fruit throws the old beads
+  FX.loadJuice(im => bitmaps ? fetch(im.src).then(r => r.blob()).then(b => createImageBitmap(b)).then(onGpu) : Promise.resolve(im));
   await Promise.all(Object.entries(SHEETS).map(([id, im]) => bitmaps
     ? fetch(im.src).then(r => r.blob()).then(b => createImageBitmap(b)).then(bm => { SHEETS[id] = onGpu(bm); }, () => im.decode && im.decode().catch(() => 0))
     : (im.decode ? im.decode().catch(() => 0) : 0)));

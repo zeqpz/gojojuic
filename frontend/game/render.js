@@ -108,27 +108,39 @@ const G = 2600;
 // once it is as far above its cell (cy) as the brake will carry it, so it comes to rest on the cell, then sinks on
 // at CATCH_V (times the wave's pace) until it is released.
 const CATCH_V = 140, CATCH_R = 9;
+// the catch has weight (visual pass, 2026-12-13): each fruit gives a little as it is stopped, then settles - a small
+// swell and a decaying wobble (fruitScale), in real time so it reads the same in slow motion
+function catchKick(f) {
+  if (!state.skip && !REDUCED && f.kickT == null) { f.swellTarget = 1; f.kickT = performance.now() / 1000; f.kickA = .07; }
+}
+// a critically damped spring of one axis onto a target moving at tv, solved exactly over dt (steady at any step size;
+// a drift of 80 px/s carries it ~3 px past before it settles - no overshoot to speak of, no sliding on)
+function springTo(f, k, vk, tgt, tv, dt, W0 = 9) {
+  const e0 = f[k] - tgt, v0 = f[vk] - tv, q = Math.exp(-W0 * dt), b = v0 + W0 * e0;
+  f[k] = tgt + tv * dt + (e0 + b * dt) * q; f[vk] = tv + (v0 - W0 * b * dt) * q;
+}
+// A caught tossed fruit (waves.js TOSS_C) is held in formation: the formation sinks on as one (from rest at the top of
+// the arcs to CATCH_V), and each fruit is sprung onto its place in it on both axes - the little sideways drift a throw
+// still has at the top of its arc, or a knock from a flying half, is taken up and it settles back in line.
+function holdStep(f, dt) {
+  const hv = state.skip ? f.hv * .12 : f.hv, q = Math.exp(-CATCH_R * dt), iv0 = f.ivy;
+  springTo(f, "x", "vx", f.hx, 0, dt);
+  springTo(f, "y", "vy", f.iy, iv0, dt);
+  f.iy += hv * dt + (iv0 - hv) * (1 - q) / CATCH_R; f.ivy = hv + (iv0 - hv) * q;
+  f.vr += f.vx * .004 * dt; f.rot += f.vr * dt; f.spin += f.vs * dt; f.vr *= Math.max(0, 1 - .35 * dt);
+  if (f.wobA) f.ph += f.wobF * dt;
+}
 function catchStep(f, dt) {
-  if (f.cy == null || f.rel) return;
+  if (f.cy == null || f.rel || f.tossed) return;     // (a tossed one is caught as it arrives: tossStep, holdStep)
   // (skip pressed while a formation is held: time runs fast again, so the hold sinks that much slower - the fruit stay
   // on their cells for the cuts that are still to come instead of sliding off the board)
   const hv = state.skip ? f.hv * .12 : f.hv;
-  if (!f.caught && f.y >= f.cy - Math.max(0, f.vy - hv) / CATCH_R) {
-    f.caught = true;
-    // the catch has weight (visual pass, 2026-12-13): each fruit gives a little as it is stopped, then settles - a small
-    // swell and a decaying wobble (fruitScale), in real time so it reads the same in slow motion
-    if (!state.skip && !REDUCED && f.kickT == null) { f.swellTarget = 1; f.kickT = performance.now() / 1000; f.kickA = .07; }
-  }
+  if (!f.caught && f.y >= f.cy - Math.max(0, f.vy - hv) / CATCH_R) { f.caught = true; catchKick(f); }
   if (f.caught) {
     f.vy = hv + (f.vy - hv) * Math.exp(-CATCH_R * dt);
-    // ...and it holds its column (2026-12-17): a knock from a flying half, or from the last wave's fruit falling through
-    // a frenzy formation as it comes in, is steered back onto the cell instead of sliding on sideways (the side speed
-    // was never damped: one fruit drifted almost four cells). Exponential, so it stays steady at any step size.
-    if (f.hx != null) {
-      const tx = f.hx + (f.lx ? f.lo : 0);
-      f.vx *= Math.exp(-dt * 10);
-      f.x += (tx - f.x) * (1 - Math.exp(-dt * 6));
-    }
+    // ...and it holds its column (2026-12-17): a knock from a flying half is sprung back onto the cell instead of
+    // sliding on (springTo, from where it was before this step's free move - integrate ran just before)
+    if (f.hx != null) { f.x -= f.vx * dt; springTo(f, "x", "vx", f.hx, 0, dt); }
   }
 }
 function integrate(b, dt) {
@@ -140,6 +152,24 @@ function integrate(b, dt) {
   b.rot += b.vr * dt; b.spin += b.vs * dt;
   b.vr *= Math.max(0, 1 - .35 * dt);
   if (b.wobA) b.ph += b.wobF * dt;          // the air rocks it a little as it falls
+}
+// A tossed fruit on its way up to its cell (waves.js dropBoard, TOSS_C): its place is computed from its throw, not
+// stepped, so it is on its cell to the pixel when it gets there. It turns, rocks and comes forward to full size as it
+// rises; at the top of its arc it is handed to the ordinary physics (and the catch) with the speed it has there.
+function tossStep(f, dt) {
+  const o = f.toss, t = simClock - f.dropAt;
+  tossAt(f, Math.min(t, o.T));
+  f.vr += f.vx * .004 * dt; f.rot += f.vr * dt; f.spin += f.vs * dt; f.vr *= Math.max(0, 1 - .35 * dt);
+  if (f.wobA) f.ph += f.wobF * dt;
+  const u = Math.min(1, t / o.T);
+  f.zs = 1 - (1 - f.z0) * (1 - u) * (1 - u);
+  if (f.entering && f.y < H + f.size * .45) { f.entering = false; SFX.pop && SFX.pop(); }   // as it shows at the bottom edge
+  if (t >= o.T) {                           // the top of its arc, on its cell
+    f.mode = "fall"; f.toss = null; f.zs = 1; f.entering = false;
+    const rem = t - o.T;
+    if (f.cy != null) { f.caught = true; f.iy = f.y; f.ivy = 0; catchKick(f); if (rem > 0) holdStep(f, rem); }   // caught
+    else if (rem > 0) integrate(f, rem);                                                                         // or over the top and away
+  }
 }
 function step(dt, rdt) {
   // each wave has a ghost of its formation, falling with the formation's own physics: the cutting is timed off it
@@ -154,11 +184,11 @@ function step(dt, rdt) {
   for (const f of world.fruit) {
     if (f.mode === "wait") {                  // out of sight until its own moment
       if (simClock < f.dropAt) continue;
-      f.mode = "fall";
-      f.x = f.x0; f.y = f.y0; f.vx = f.vx0; f.vy = f.v0;
-      f.entering = true;                       // spawned above the frame: it falls in, no pop-in scale
-      continue;
+      f.entering = true;                       // spawned out of the frame: it comes in, no pop-in scale
+      if (f.toss) f.mode = "toss";             // thrown up from under the frame...
+      else { f.mode = "fall"; f.x = f.x0; f.y = f.y0; f.vx = f.vx0; f.vy = f.v0; continue; }   // ...or dropped from above it
     }
+    if (f.mode === "toss") { tossStep(f, dt); continue; }
     if (f.entering && f.y > -f.size * .45) {  // its sound when it first shows at the top edge
       f.entering = false;
       SFX.pop && SFX.pop();                    // (no ring as it comes in: owner, 2026-11-17)
@@ -166,14 +196,9 @@ function step(dt, rdt) {
     if (f.popAge != null && f.popAge < 1) f.popAge += dt;
     if (f.mode === "held") { f.rot += f.vr * rdt; f.spin += f.vs * rdt; continue; }
     if (f.delay > 0) { f.delay -= dt; continue; }
+    if (f.caught && f.tossed && !f.rel) { holdStep(f, dt); continue; }   // held in formation
     integrate(f, dt);
     catchStep(f, dt);
-    if (f.lx) {                               // closing in on its cell (the entrance): gone by the time it gets there
-      const u = Math.min(1, Math.max(0, (simClock - f.lt0) / Math.max(.01, f.lt1 - f.lt0))), off = f.lx * (1 - u) * (1 - u);
-      f.x += off - f.lo; f.rot += (off - f.lo) * .0016; f.lo = off;
-      f.zs = 1 - (1 - f.z0) * (1 - u) * (1 - u);          // ...and comes forward to its full size as it closes in
-      if (u >= 1) { f.lx = 0; f.zs = 1; }
-    }
   }
   world.blocks = world.blocks.filter(b => b.state !== "gone");
   collide();
@@ -249,8 +274,6 @@ function step(dt, rdt) {
   world.shocks = world.shocks.filter(s => s.age < s.dur);
   for (const c of world.chains) c.age += rdt * speed();
   world.chains = world.chains.filter(c => c.age < c.dur);
-  for (const s of world.sweeps) s.t += rdt * speed();
-  world.sweeps = world.sweeps.filter(s => s.t < s.dur);
   grade.danger += (grade.dangerTo - grade.danger) * (1 - Math.exp(-rdt * 5));
   grade.kick = Math.max(0, grade.kick - rdt * 3.2);
   grade.warm = Math.max(0, grade.warm - rdt * .55);
@@ -270,7 +293,7 @@ let stainFade = 0;
 // and a glancing hit sets them spinning. A half joins in once it has opened.
 function collide() {
   const list = [];
-  for (const f of world.fruit) if (!f.gone && f.mode !== "held" && f.mode !== "wait" && !(f.delay > 0) && f.y > -S * 1.5 && f.y < H + S) list.push([f, f.size * .4, f.size * f.size]);
+  for (const f of world.fruit) if (!f.gone && f.mode !== "held" && f.mode !== "wait" && f.mode !== "toss" && !(f.delay > 0) && f.y > -S * 1.5 && f.y < H + S) list.push([f, f.size * .4, f.size * f.size]);
   // the hanging bomb is a body too, one nothing can move: the fruit falling onto it roll off round it
   for (const f of world.fruit) if (f.id === "BOMB" && f.mode === "held" && !f.gone) list.push([f, f.size * .42 * (f.drawScale || 1), 1e9]);
   for (const p of world.pieces) if (p.y > -S && p.y < H + S && p.age > OPEN_T) list.push([p, p.size * (p.sub ? .17 : .3), p.size * p.size * (p.sub ? .12 : .4)]);
@@ -340,6 +363,7 @@ function draw(rdt = 0) {
   // the wet stains and the drips running down are on the board, so they are clipped to its planks too
   FX.drawWet(g);                             // wet stains catching the light, drying; running drips' beads
   FX.drawMists(g, world.mists);              // a soft puff of juice where a fruit was cut
+  FX.drawSplash(g);                          // the splash of juice itself (photographed), behind the fruit
   g.globalAlpha = 1;
   let seams = 0;
   for (const p of world.pieces) {      // the halves: opening out of the cut, then rocking as they roll away
@@ -406,7 +430,6 @@ function draw(rdt = 0) {
     FX.auraFront(g, f);                      // its twinkles, crackling arcs, spitting fuse
     if (f.id.startsWith("PW")) badge(g, f.x, f.y + f.size * .05, "x" + f.id.slice(2), f.size * .42 * ds);
   }
-  for (const sw of world.sweeps) drawSweep(sw);   // the sheen across a formation as it lands
   drawChains();                              // the line lock's light joining a paying line, before the blade
   for (const b of world.bursts) drawSheet(b, b.img, FXMETA[b.key], false);
   // juice in flight: glossy lit drops stretched along their flight (the bomb's embers as streaks)
@@ -439,19 +462,6 @@ function draw(rdt = 0) {
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   FX.drawFore(g, { x: cam.x || W / 2, y: cam.y || H / 2, z: cam.ze || 1 });   // the out-of-focus lights near the lens
   drawGrade();
-}
-// A band of warm light running diagonally across the board as a formation lands (a sheen on lacquer), clipped to the
-// board: one gradient rectangle a frame while it runs
-function drawSweep(sw) {
-  const k = sw.t / sw.dur, x0 = GX - S * .3, y0 = GY - S * .3, w = S * 4.6, c = x0 - w * .25 + w * 1.5 * k;
-  g.save();
-  g.beginPath(); g.rect(x0, y0, w, w); g.clip();
-  g.globalCompositeOperation = "lighter"; g.globalAlpha = .2 * Math.sin(Math.PI * k);
-  g.translate(c, y0 + w / 2); g.rotate(.45);
-  const gr = g.createLinearGradient(-S * .55, 0, S * .55, 0);
-  gr.addColorStop(0, "rgba(255,236,190,0)"); gr.addColorStop(.5, "rgba(255,236,190,1)"); gr.addColorStop(1, "rgba(255,236,190,0)");
-  g.fillStyle = gr; g.fillRect(-S * .55, -w, S * 1.1, w * 2);
-  g.restore();
 }
 // the danger vignette (red, breathing in on every bomb tick) and the warm afterglow of the blast, in screen space
 function drawGrade() {

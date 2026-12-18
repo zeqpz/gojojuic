@@ -4,30 +4,44 @@
 /* ---------------------------------------------------------------- a wave */
 let curWave = 0;
 const fruitAt = (fruits, r, c) => fruits.find(o => o.r === r && o.c === c);
-// Every fruit of a wave is dropped on its own from just above the top edge, from rest-ish, and falls under
-// gravity with its own air drag (a bigger fruit falls a touch faster), a little sideways drift and a rocking
-// tilt. Each one's drop time is solved backwards from its own fall time, so that the wave passes through
-// the board around one moment (the cut) - the lower rows leave first - but every fruit is a fraction of a
-// second early or late, so the 4x4 streams through loose rather than as a block. After the cut nothing is
-// done to them: they keep falling and leave the screen one by one.
+// Every fruit of a wave is thrown up onto its own cell from under the bottom edge (the toss, below), so the 4x4
+// comes together on the board at one moment (the cut). A bomb wave and a skipped round instead drop in from above
+// as a block: each fruit's drop time solved backwards from its own fall time (fallTime), gravity with its own air
+// drag. After the cut nothing is done to them: they fall and leave the screen one by one.
 function fallTime(dy, v0, vt, g) {
   const k = g / (vt * vt), h = 1 / 240;
   let y = 0, v = v0, t = 0;
   while (y < dy && t < 6) { v += (g - k * v * Math.abs(v)) * h; y += v * h; t += h; }
   return t;
 }
-// how far a body falls in T seconds (the same integration as fallTime)
-function fallDist(T, v0, vt, g) {
-  const k = g / (vt * vt), h = 1 / 240;
-  let y = 0, v = v0, t = 0;
-  while (t < T) { v += (g - k * v * Math.abs(v)) * h; y += v * h; t += h; }
-  return y;
+// The toss (owner, 2026-12-17: "instead of them unrealistically just getting pushed into the middle ... predict exactly
+// where every fruit should come from for them to all be tossed differently from the sides slightly then all line up
+// perfectly naturally with good trajectory predictions"). Every fruit is thrown up from just under the bottom edge, a
+// little out to one side, on a true ballistic arc - gravity and a light air drag, nothing steering it - and the throw
+// is solved backwards from where it has to be: the top of its arc is exactly its cell, at exactly the moment the
+// formation lines up. Linear drag has a closed form, so where a fruit is at any moment is computed from its throw, not
+// stepped (render.js tossStep): it gets there to the pixel at any frame rate, and the 4x4 is square as it hangs.
+//   up/down (down +): v(t) = g/c + (v0 - g/c) e^-ct     y(t) = y0 + (g/c) t + (v0 - g/c) (1 - e^-ct) / c
+//   sideways:         vx(t) = vx0 e^-kt                 x(t) = x0 + vx0 (1 - e^-kt) / k
+// At the top of the arc v(T) = 0, so v0 = (g/c)(1 - e^cT), and the height it rises in T is (g/c)((e^cT - 1)/c - T):
+// the flight time comes from how far below its cell it is thrown from (tossTime), the sideways throw from how far
+// out it starts (it is still drifting a little that way at the top, as a real throw is; the catch takes that up).
+// Each wave picks a pattern: `dx` is how far out to the side a fruit is thrown from, in cells; `w` (0..1) how soft
+// its throw (a softer, floatier one goes up sooner and hangs longer), so they leave at different moments and still
+// all arrive together. A bomb wave and a skipped round still drop in from above as a block.
+const TOSS_C = .3, TOSS_K = 1.7;            // the air drag up/down and sideways (1/s)
+const tossRise = (T, g, c) => (g / c) * ((Math.exp(c * T) - 1) / c - T);
+function tossTime(h, g, c) {
+  let lo = 0, hi = 8;
+  for (let i = 0; i < 44; i++) { const m = (lo + hi) / 2; if (tossRise(m, g, c) < h) lo = m; else hi = m; }
+  return (lo + hi) / 2;
 }
-// The entrance (owner, 2026-12-17: "fruits to pop out somewhat timed differently and come together"): instead of one
-// block dropping in, each fruit comes in at its own moment, in a pattern picked per wave, from out to the side of
-// its cell - and they all arrive together, the 4x4 closing up on the board just as the blade comes. `w` (0..1) is how
-// early a fruit comes (earlier = from higher up, so faster as it arrives); `dx` how far to the side it starts, in
-// cells. The side step eases away to nothing as it falls (step: f.lx). A bomb wave and a skipped round fall as a block.
+// where a tossed fruit is, and how it is moving, t seconds after it was thrown
+function tossAt(f, t) {
+  const o = f.toss, ec = Math.exp(-o.c * t), ek = Math.exp(-o.k * t), vi = o.g / o.c;
+  f.x = o.x0 + o.vx0 * (1 - ek) / o.k; f.vx = o.vx0 * ek;
+  f.y = o.y0 + vi * t + (o.vy0 - vi) * (1 - ec) / o.c; f.vy = vi + (o.vy0 - vi) * ec;
+}
 const ENTRANCES = [
   (r, c, R) => ({ w: R(), dx: (R() - .5) * 2.2 }),                                                    // scatter
   (r, c, R) => ({ w: Math.abs(c - 1.5) / 1.5, dx: (c - 1.5) * (.9 + R() * .3) }),                     // the outside first
@@ -45,17 +59,18 @@ function dropBoard(e, catchIt = false) {
   const jobs = (e.power || []).length + (e.wins || []).length + ((e.scatters || []).length >= 3 ? 1 : 0) + (e.bomb ? 2 : 0);
   const work = .1 + jobs * .08;
   const fruits = [];
-  // The 4x4 comes down as one square formation (owner, 2026-12-03: "closer together and more in a square while
-  // still falling somewhat dynamic"): every fruit spawns out of sight above the frame exactly one fall-length above
-  // its own cell, so the rows come in stacked as a block; they share one terminal speed while in formation, and a
-  // small jitter in place, speed, drift and tilt keeps it reading as real fruit. Each drop time is still solved
-  // backwards, so at the cut every fruit is on its own cell. Once released they fall at their own speeds again.
-  // A wave with something to cut is caught (catchIt): each fruit brakes onto its cell, the formation settles dead
-  // in the middle of the board and sinks on slowly (CATCH_V) while it is played, until releaseBoard() lets it go.
+  // The 4x4 comes together as one square formation (owner, 2026-12-03: "closer together and more in a square"): each
+  // fruit is tossed so the top of its arc is its own cell at the cut (conv: see TOSS_C). A bomb wave or a skipped
+  // round instead comes down as a block, every fruit spawned one fall-length above its cell, its drop time solved
+  // backwards. Once released they fall at their own speeds. A wave with something to cut is caught (catchIt): a tossed
+  // fruit is caught at the top of its arc and held in formation (render.js holdStep), which sinks on slowly (CATCH_V)
+  // while it is played, until releaseBoard() lets it go.
   const reach = GY + 3.5 * S + S * .9 + S * .75 * 1.25;   // one fall-length: the bottom row from just above the frame
   const conv = !state.skip && !e.bomb && !REDUCED;
   const R = Math.random, ent = ENTRANCES[Math.floor(R() * ENTRANCES.length)], side = R() < .5 ? -1 : 1;
-  const E = e.frenzy ? .26 : .4;                          // the spread of their arrivals at the top edge, in seconds
+  // the throw's pull: strong enough that the top row (the highest climb) gets there in tTop
+  const tTop = (e.frenzy ? .92 : 1.05) / pace, c0 = TOSS_C;
+  const gT = (H + S * .95 - cell(0, 0).y) * c0 / ((Math.exp(c0 * tTop) - 1) / c0 - tTop);
   for (let r = 3; r >= 0; r--) {
     const rowJ = (Math.random() - .5) * S * .03;            // the row as a whole sags or leads a touch
     for (const c of [0, 1, 2, 3]) {
@@ -78,15 +93,18 @@ function dropBoard(e, catchIt = false) {
                   glow: id === "SC" ? "#ffd84a" : id === "BOMB" ? "#ff3b2b" : id === "FRZ" ? "#c8f0ff" : null };
       if (id.startsWith("PW")) f.glow = { PW2: "#5ab4ff", PW3: "#c56bff", PW5: "#ff6a3a", PW10: "#ffd700" }[id];
       f.hx = f.x0;                                         // its column: where a caught fruit is held (catchStep)
-      if (conv) {
+      if (conv) {                                          // thrown up onto its cell (see TOSS_C above)
         const o = ent(r, c, R, side), w = Math.max(0, Math.min(1, o.w * .85 + R() * .15));
-        f.v0 = (240 + R() * 60) * pace * FALL;            // they come in already moving
-        const tMin = fallTime(ty + size * .62 + S * .1, f.v0, f.vt, g);   // from just out of sight above the frame
-        f.need = tMin + w * E;
-        f.y0 = ty - fallDist(f.need, f.v0, f.vt, g);
-        const x0 = Math.max(size * .55, Math.min(W - size * .55, f.x0 + o.dx * S));
-        f.lx = x0 - f.x0; f.lo = f.lx; f.x0 = x0;
-        f.z0 = .74 + R() * .1 - w * .08;                  // (from further back: smaller, the earlier the further)
+        const gi = gT * (1.12 - .24 * w) * (.97 + R() * .06), ci = c0 * (.8 + R() * .4), ki = TOSS_K * (.9 + R() * .2);
+        const y0 = H + size * .62 + S * .12, T = tossTime(y0 - ty, gi, ci);   // from just out of sight under the frame
+        // out to the side by the pattern - but no further than leaves it drifting at most ~0.6 cells/s at the top: a
+        // short, low throw (the bottom rows) goes up almost straight, a long one can come in from well out to the side
+        const lim = .6 * S * (Math.exp(ki * T) - 1) / ki, dxp = Math.max(-lim, Math.min(lim, o.dx * S * 1.35));
+        const x0 = Math.max(-size * .3, Math.min(W + size * .3, f.x0 + dxp));
+        f.toss = { T, g: gi, c: ci, k: ki, x0, y0, vx0: (f.x0 - x0) * ki / (1 - Math.exp(-ki * T)), vy0: (gi / ci) * (1 - Math.exp(ci * T)) };
+        f.tossed = true; f.g = gi;                        // (over the top it falls under the same pull it was thrown against)
+        f.need = T;
+        f.z0 = .8 + R() * .08 - w * .06;                  // (thrown from nearer the floor: it comes forward as it rises)
         f.zs = f.z0;
       }
       fruits.push(f);
@@ -95,7 +113,7 @@ function dropBoard(e, catchIt = false) {
   }
   const need = fruits.map(f => f.need != null ? f.need : fallTime(f.ty - f.y0, f.v0, f.vt, g));
   const cut = simClock + .03 + Math.max(...need);            // when the formation sits on the board
-  fruits.forEach((f, i) => { f.dropAt = cut - need[i]; f.lt0 = f.dropAt; f.lt1 = cut; delete f.ty; delete f.need; });
+  fruits.forEach((f, i) => { f.dropAt = cut - need[i]; f.lt1 = cut; delete f.ty; delete f.need; });
   SFX.throw();
   const blk = { fruits, released: false };
   // the blade strikes as the formation reaches the board; the next wave waits until this one has mostly fallen away.
@@ -139,10 +157,10 @@ async function playWave(e) {
   }
   await hang;
   if (heat > .15 && !e.bomb) { grade.dangerTo = 0; grade.warm = Math.max(grade.warm, .2 * heat); }
-  // the wave reaches the board: a soft bloom of the room's light behind it, and a sheen runs across the formation
+  // the wave reaches the board: a soft bloom of the room's light behind it (the diagonal sheen that ran across the
+  // board went 2026-12-17, owner: "get rid of whatever the shine / glare that goes over the board")
   if (!state.skip) {
     FX.glowFlash(W / 2, GY + 2 * S, e.frenzy ? "#ffae42" : "#ffe2a8", S * 6.5, .5, e.frenzy ? .22 : .3);
-    if (!REDUCED) world.sweeps.push({ t: 0, dur: e.frenzy ? .4 : .55 });
   }
   if (e.frenzy) { frenzyStats.waves = e.n + 1; frenzyStats.best = Math.max(frenzyStats.best, e.waveWin || 0);
                   frenzyStats.peaches += (e.power || []).filter(p => p.kind === "mult").length; }

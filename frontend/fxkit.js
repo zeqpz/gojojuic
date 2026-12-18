@@ -421,6 +421,7 @@ const FX = (() => {
       P[j++] = p;
     }
     P.length = j;
+    stepSplash(dt);
     for (let i = strings.length - 1; i >= 0; i--) if (strings[i].beads.every(b => b.age >= b.life)) strings.splice(i, 1);
     // the wet stains dry; the drips creep down, painting the wall as they go
     for (const s of wet) {
@@ -626,11 +627,13 @@ const FX = (() => {
       if (p.k === "sm") {
         const kk = p.age / p.life, r = p.r + p.grow * kk;
         ctx.globalAlpha = .3 * (1 - kk); ctx.drawImage(glow(p.col), p.x - r, p.y - r, r * 2, r * 2);
-      } else if (p.k === "ch") {                          // a chunk of flesh: a little toon cube
+      } else if (p.k === "ch") {                          // a chunk of flesh: a photographed piece (or a toon cube)
         ctx.globalAlpha = Math.min(1, life * 4);
-        const s = p.r * 1.45;
         place(ctx, B, p.x, p.y, p.rot);
-        ctx.drawImage(chunkSpr(p.col), -s, -s, s * 2, s * 2);
+        if (p.pc) {
+          const m = JUICE.chunks, im = JUICE.img._chunks, c = m.cell * iw(im) / m.size[0], s = p.r * 2.3;
+          ctx.drawImage(im, p.pc[1] * c, p.pc[0] * c, c, c, -s, -s, s * 2, s * 2);
+        } else { const s = p.r * 1.45; ctx.drawImage(chunkSpr(p.col), -s, -s, s * 2, s * 2); }
         ctx.setTransform(B);
       } else if (p.k === "sd") {                          // a seed
         ctx.globalAlpha = Math.min(1, life * 4);
@@ -761,7 +764,19 @@ const FX = (() => {
     if (s) { s.fast = true; s.t = Math.max(s.t, s.dur - .25); }
   }
   // a splat of juice hits the wall where a fruit was cut, and a run or two creeps down from it
-  function stain(x, y, col, power = 1) {
+  function stain(x, y, col, power = 1, fam = null) {
+    if (fam && juiceReady(fam)) {                          // the juice's own photograph: its last drops, laid thin
+      // (one at a time: a line cut eight fruit in a frame and its eight spatters wove a net over the wall)
+      const now = clock();
+      if (now - lastSpatter < .16) return;
+      lastSpatter = now;
+      const im = JUICE.img[fam], m = JUICE.meta, sc = iw(im) / m.size[0], [cw, ch] = m.cell.burst, f = 2;
+      const R = S * (.45 + Math.random() * .25) * Math.min(1.5, power);
+      gs.save(); gs.translate(x, y); gs.rotate(rnd(0, TAU)); gs.globalAlpha = .34;
+      gs.drawImage(im, f * cw * sc, 0, cw * sc, ch * sc, -R, -R * ch / cw, R * 2, R * 2 * ch / cw);
+      gs.restore();
+      return;
+    }
     const ims = ready(STAIN.splat);
     if (!ims.length) return;
     const im = pick(ims), w = im.naturalWidth / 3, h = im.naturalHeight;
@@ -838,6 +853,106 @@ const FX = (() => {
     ctx.restore();
   }
 
+  /* ------------------------------------------------------------------ juice splashes (tools/gen_splash.py, pack_juice.py) */
+  // A cut fruit throws a splash of its own juice (owner, 2026-12-17: "the splashes don't look good ... don't blend well,
+  // overlap weird and don't look realistic"): a high-speed photograph of real juice (OpenRouter), played as a three-frame
+  // flipbook - the whole sheet, the sheet torn open into ligaments with its drops, the drops - while it grows out of the
+  // cut, sags and fades. The fan (two sheets flung out either side of the cut line) is turned to the stroke, with a
+  // smaller burst behind it for the body. Drops in flight are single drops cut from the same photographs. A capped list,
+  // one blend (plain source-over, oldest first), drawn behind the fruit: cut after cut no longer piles into a blot.
+  const JUICE = { meta: null, img: {}, chunks: null }, splashes = [];
+  let lastSpatter = -1;
+  const SPLASH_MAX = PHONE ? 6 : 12;
+  const iw = im => im.naturalWidth || im.width || 0;
+  // prep (from core.js): a loaded <img> -> a promise of what to draw (a GPU texture where the browser has them). An
+  // atlas joins JUICE.img only once it is ready: until then that fruit throws the old beads.
+  function loadJuice(prep = im => Promise.resolve(im)) {
+    const json = url => fetch(url).then(r => { if (!r.ok) throw new Error(url + " " + r.status); return r.json(); });
+    const one = (key, url) => new Promise(res => {
+      const im = new Image();
+      im.onload = () => prep(im).then(d => { JUICE.img[key] = d; }, () => { JUICE.img[key] = im; }).then(res);
+      loadImg(im, url, 2, res);
+    });
+    const sfx = PHONE ? "_s" : "";
+    const chunks = json("assets/fx/chunks.json").then(m => { JUICE.chunks = m; return one("_chunks", `assets/fx/chunks${sfx}.webp`); }).catch(() => {});
+    return json("assets/fx/juice.json").then(m => {
+      JUICE.meta = m;
+      return Promise.all(Object.keys(m.juice).map(fam => one(fam, `assets/fx/juice_${fam}${sfx}.webp`)));
+    }).catch(() => {}).then(() => chunks);
+  }
+  // a photographed piece of this fruit's flesh (tools/gen_chunks.py): [row, index], or null (then the toon cube)
+  function chunkOf(id) {
+    const m = JUICE.chunks, row = m && m.rows && m.fruit && m.rows[m.fruit[id]];
+    return row && row[1] && juiceReady("_chunks") ? [row[0], Math.floor(Math.random() * row[1])] : null;
+  }
+  const juiceReady = fam => { const im = fam && JUICE.img[fam]; return !!im && (im.complete === undefined || im.complete) && iw(im) > 0; };
+  // the juice a fruit throws; with no fruit, the juice whose colour is nearest
+  function juiceOf(id, col) {
+    const m = JUICE.meta;
+    if (!m || !m.fruit || !m.juice) return null;
+    if (id && m.fruit[id]) return m.fruit[id];
+    if (!col) return null;
+    const c = rgbOf(col);
+    let best = null, bd = 1e9;
+    for (const [fam, j] of Object.entries(m.juice)) {
+      const t = rgbOf(j.tint), d = (c[0] - t[0]) ** 2 + (c[1] - t[1]) ** 2 + (c[2] - t[2]) ** 2;
+      if (d < bd) { bd = d; best = fam; }
+    }
+    return best;
+  }
+  // a splash where a fruit came apart; false when the art is not there (the caller then throws the old beads)
+  function splash(x, y, fam, dx, dy, power = 1, vx = 0, vy = 0) {
+    if (REDUCED || !juiceReady(fam)) return false;
+    while (splashes.length >= SPLASH_MAX) splashes.shift();
+    // a line that cuts eight fruit at once laid sixteen sheets of juice over each other into a net: past the third in
+    // the same instant, each one is thinner and smaller, and throws no burst under its fan
+    let n = 0;
+    for (const s of splashes) if (s.t < .08 && s.shape === "fan") n++;
+    const crowd = n < 3 ? 1 : Math.max(.45, 1 - .14 * (n - 2));
+    const R = S * .95 * Math.min(1.6, power) * rnd(.9, 1.08) * (crowd < 1 ? .85 : 1), ang = Math.atan2(dy, dx) || rnd(0, TAU);
+    // the body first (it is drawn first, under the fan), then the fan, its sheets out of the cut faces
+    if (crowd === 1) splashes.push({ fam, shape: "burst", x, y, vx: vx * .2, vy: vy * .2, R: R * .58, rot: rnd(0, TAU), flip: 1, t: 0, dur: rnd(.38, .45), a: .9 });
+    splashes.push({ fam, shape: "fan", x, y, vx: vx * .25, vy: vy * .25, R, rot: ang + Math.PI / 2, flip: Math.random() < .5 ? -1 : 1, t: 0, dur: rnd(.5, .6), a: crowd });
+    return true;
+  }
+  function stepSplash(dt) {
+    let j = 0;
+    for (const s of splashes) { s.t += dt; s.x += s.vx * dt; s.y += s.vy * dt; if (s.t < s.dur) splashes[j++] = s; }
+    splashes.length = j;
+  }
+  function drawSplash(ctx) {
+    if (!splashes.length) return;
+    const m = JUICE.meta, B = ctx.getTransform();
+    ctx.save();
+    for (const s of splashes) {
+      const im = JUICE.img[s.fam], sc = iw(im) / m.size[0], k = s.t / s.dur, [cw, ch] = m.cell[s.shape];
+      const row = s.shape === "burst" ? 0 : m.cell.burst[1];
+      // out of the cut in a tenth of a second, then still spreading as its drops fly; gravity takes it down
+      const u = Math.min(1, s.t / .09), grow = (.28 + .72 * (1 - (1 - u) ** 3)) * (1 + .35 * k);
+      const w = s.R * 2 * grow, h = w * ch / cw, fall = .5 * G * .3 * s.t * s.t;
+      // the frames: whole, then torn (from 12% to 40%), then just drops (to 68%); fading from 42%
+      const fp = Math.max(0, Math.min(2, (k - .12) / .28)), f0 = Math.floor(fp), fr = fp - f0;
+      const a = s.a * (k < .42 ? 1 : Math.max(0, 1 - ((k - .42) / .58) ** 1.2));
+      if (a <= .01) continue;
+      place(ctx, B, s.x, s.y + fall, s.rot);
+      if (s.flip < 0) ctx.scale(-1, 1);
+      if (f0 < 2) { ctx.globalAlpha = a * (1 - fr); ctx.drawImage(im, f0 * cw * sc, row * sc, cw * sc, ch * sc, -w / 2, -h / 2, w, h); }
+      ctx.globalAlpha = a; ctx.drawImage(im, Math.min(2, f0 + 1) * cw * sc, row * sc, cw * sc, ch * sc, -w / 2, -h / 2, w, h);
+      ctx.setTransform(B);
+    }
+    ctx.restore();
+  }
+  // a drop in flight from the juice's photograph: one of its own drops, stretched along its flight as it moves fast
+  function photoDrop(ctx, B, d, a) {
+    const m = JUICE.meta, im = JUICE.img[d.fam], sc = iw(im) / m.size[0], ds = m.drop * sc;
+    if (d.di == null) d.di = Math.floor(Math.random() * m.juice[d.fam].drops);
+    const sp = Math.hypot(d.vx, d.vy), st = 1 + Math.min(1.8, sp / 520), r = d.r * 1.35;
+    ctx.globalAlpha = a;
+    place(ctx, B, d.x, d.y, Math.atan2(d.vy, d.vx));
+    ctx.drawImage(im, d.di * ds, (m.cell.burst[1] + m.cell.fan[1]) * sc, ds, ds, -r * st, -r, r * 2 * st, r * 2);
+    ctx.setTransform(B);
+  }
+
   /* ------------------------------------------------------------------ juice in flight (game/world.js's world.drops, mists) */
   function drawDrops(ctx, drops) {
     if (!drops.length) return;
@@ -852,6 +967,7 @@ const FX = (() => {
         ctx.beginPath(); ctx.moveTo(d.x - d.vx * st, d.y - d.vy * st); ctx.lineTo(d.x, d.y); ctx.stroke();
         continue;
       }
+      if (d.fam && juiceReady(d.fam)) { photoDrop(ctx, B, d, a * (d.spray ? .75 : 1)); continue; }
       const st = Math.min(2.6, sp / 380), r = d.r * (d.spray ? .9 : 1.1);
       ctx.globalAlpha = a * (d.spray ? .6 : .95);
       if (st > .25) { const L = r * (1 + st * 2.2); place(ctx, B, d.x, d.y, Math.atan2(d.vy, d.vx)); ctx.drawImage(tail(d.col), -L, -r * .8, L, r * 1.6); ctx.setTransform(B); }
@@ -875,7 +991,7 @@ const FX = (() => {
   function cut(f, dx, dy) {
     if (REDUCED) return;
     const id = f.id, A = AURA[id], m = (META && META.fruit[SPRITE(id)]) || {}, col = m.juice || "#ffffff", R = f.size, k = k1();
-    const dark = shade(col, -.38), big = id === "JM" ? 2 : 1, n0 = id === "BOMB" ? 0 : 1;
+    const dark = shade(col, -.38), big = id === "JM" ? 2 : 1, n0 = id === "BOMB" || juiceReady(juiceOf(id)) ? 0 : 1;   // (the photographed splash replaces the strings of beads)
     if (n0) for (const s of [1, -1]) {                    // a string of beads thrown out either side of the cut
       const str = { col, beads: [] };
       strings.push(str);
@@ -893,7 +1009,7 @@ const FX = (() => {
     if (flesh) for (let i = 0, n = (3 + Math.floor(Math.random() * 4)) * big; i < n; i++) {   // chunks of flesh
       const a = -Math.PI / 2 + rnd(-1.6, 1.6), v = rnd(180, 470) * k;
       add({ k: "ch", x: f.x + rnd(-R * .15, R * .15), y: f.y + rnd(-R * .15, R * .15), vx: Math.cos(a) * v + f.vx * .35, vy: Math.sin(a) * v + f.vy * .35,
-            col: flesh, r: R * rnd(.035, .065), life: rnd(.9, 1.4), drag: .3, grav: 1700 * (H / 786), rot: rnd(0, TAU), vr: rnd(-12, 12) });
+            col: flesh, pc: chunkOf(id), r: R * rnd(.035, .065), life: rnd(.9, 1.4), drag: .3, grav: 1700 * (H / 786), rot: rnd(0, TAU), vr: rnd(-12, 12) });
     }
     if (SEEDS[id]) for (let i = 0, n = 3 + Math.floor(Math.random() * 3); i < n; i++) {
       const a = rnd(0, TAU), v = rnd(140, 380) * k;
@@ -1071,5 +1187,5 @@ const FX = (() => {
   }
   const setQuality = q => { quality = q; };
   return { setQuality, update, drawRoom, auraBack, auraFront, drawParts, drawTop, cut, burst, boom, ping, sparkle, bladeHead, glint, textGlow,
-           fuseBurst, lockOn, glowFlash, drawFore, setFrenzy, warm, haze, mistNoise, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, AURA, sprite: { glow, dot, flare, rays, droplet } };
+           fuseBurst, lockOn, glowFlash, drawFore, setFrenzy, warm, haze, mistNoise, loadStains, stain, dropStain, drawWet, drawDrops, drawMists, loadJuice, juiceOf, splash, drawSplash, juice: JUICE, AURA, sprite: { glow, dot, flare, rays, droplet } };
 })();

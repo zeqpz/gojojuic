@@ -382,14 +382,21 @@ const SFX = (() => {
     gong() { sample("gong", { jitter: .02 }) || [196, 293, 415].forEach(f => tone(f, 2.5, .07, "triangle")); },
     camWhoosh() { sample("cam_whoosh", { jitter: .06 }); },
     swordDraw() { sample("sword_draw", { jitter: .05 }); },
-    // synthesised: crisp at the device's rate (the generated takes were dull thuds)
-    clack() {      // hyoshigi: two hard wooden modes and a click
+    // Recorded takes (tools/sfx/full.py, 2026-12-17: these were oscillators, "too synthetic"); each keeps its old
+    // synthesised sound only as a stand-in until the takes have loaded.
+    clack() {      // hyoshigi: two hard wooden clappers
+      if (sample("clack", { jitter: .03 })) return;
       const j = 1 + (Math.random() - .5) * .06;
       tone(1180 * j, .07, .22, "sine", 0, .97); tone(2630 * j, .045, .12, "sine", 0, .97); noise(.025, 5200, 3000, 1.4, .28); },
     // a piece's second cut: a short wet snick (quiet: a line of wedges plays several at once)
-    chop() { const j = 1 + (Math.random() - .5) * .12; noise(.05, 5600 * j, 2400, 1.6, .14); noise(.07, 1400 * j, 500, 1.2, .1); },
+    chop() {
+      if (sample("chop", { jitter: .08 })) return;
+      const j = 1 + (Math.random() - .5) * .12; noise(.05, 5600 * j, 2400, 1.6, .14); noise(.07, 1400 * j, 500, 1.2, .1); },
     // the iai beat: the blade's ring in the silence before the fruit comes apart
-    iai() { sample("sword_draw", { rate: 1.35, jitter: .03, gain: .7 }); tone(2480, .5, .05, "sine", .02, 1.003); tone(3720, .35, .025, "sine", .02, 1.002); },
+    iai() {
+      sample("sword_draw", { rate: 1.35, jitter: .03, gain: .7 });
+      if (sample("blade_ring", { jitter: .02 })) return;
+      tone(2480, .5, .05, "sine", .02, 1.003); tone(3720, .35, .025, "sine", .02, 1.002); },
     // the HUD's sounds, from zeqpz/orleans (owner, 2026-11-18): click, hover tick, menus, bonus buy, toggles
     uiClick() {
       if (sample("uiClick", { jitter: .03 })) return;
@@ -423,22 +430,30 @@ const SFX = (() => {
       if (sample("coin_tick", { rate: 1 + .05 * Math.max(0, n - 3), gain: 1.1 })) return; tone(2400, .05, .06, "square"); },
     combo(c, lines = 3) { music.cue("combo", { c, lines }); },
     chime(n) { for (let i = 0; i < n; i++) setTimeout(() => music.cue("star", { i }), i * 140); },
+    // the multiplier hit: a big drum, a struck bronze bell and a crash cymbal, recorded (the music's synthesised bells and the old
+    // power-up sweep made it sound synthetic - owner, 2026-12-17); the bells only stand in until the takes load
     power() {
-      music.cue("mult");
-      if (sample("multiplier")) return; tone(440, .35, .16, "sawtooth", 0, 3); tone(880, .3, .08, "sine", .05, 2); },
+      if (sample("multiplier", { jitter: .02 })) return;
+      music.cue("mult"); tone(440, .35, .16, "sawtooth", 0, 3); tone(880, .3, .08, "sine", .05, 2); },
     freeze() {
       music.cue("frost");
       if (sample("frost")) return; noise(.6, 6000, 9000, 4, .2, "highpass"); [2637, 3136, 3520].forEach((f, i) => tone(f, .5, .05, "sine", i * .07)); },
     fuse() {
       if (sample("fuse", { jitter: 0 })) return; noise(.6, 5000, 7000, 6, .12, "bandpass"); },
-    // the bomb's tick (cinematic pass): a hard metal click over a low thump, a step higher every tick
+    // the bomb's tick: a heavy timer's metal click, a step higher every tick
     bombTick(i = 0) {
       const j = 1 + i * .07;
+      if (sample("bomb_tick", { rate: j, jitter: 0, take: 0 })) return;     // one timer, so one take
       tone(1900 * j, .045, .16, "square", 0, .92); noise(.03, 6500, 4000, 2, .3); tone(82, .22, .45, "sine", 0, .6); },
-    // the last moment before it goes: a hiss rising to a scream, under the silence
-    bombPrime() { noise(.36, 1800, 9500, 1.6, .22, "highpass"); tone(240, .36, .07, "sawtooth", 0, 2.6); },
-    // the line lock: a bright wooden tick per fruit, a step up the scale each one
-    lockTick(i = 0) { const f = 880 * Math.pow(2, [0, 2, 4, 7, 9, 12][Math.min(i, 5)] / 12); tone(f, .09, .09, "triangle", 0, 1.01); tone(f * 2, .05, .04, "sine"); },
+    // the last moment before it goes: the fuse flaring up, under the silence
+    bombPrime() {
+      if (sample("bomb_prime", { jitter: 0 })) return;
+      noise(.36, 1800, 9500, 1.6, .22, "highpass"); tone(240, .36, .07, "sawtooth", 0, 2.6); },
+    // the line lock: a wooden temple block per fruit, a step up the scale each one (one take, so the steps are a tune)
+    lockTick(i = 0) {
+      const st = [0, 2, 4, 7, 9, 12][Math.min(i, 5)];
+      if (sample("lock_tick", { rate: Math.pow(2, st / 12), jitter: 0, take: 0 })) return;
+      const f = 880 * Math.pow(2, st / 12); tone(f, .09, .09, "triangle", 0, 1.01); tone(f * 2, .05, .04, "sine"); },
     boom() {
       if (sample("boom", { jitter: .02 })) return; noise(1.2, 900, 40, .6, 1.0, "lowpass"); tone(70, .8, .6, "sine", 0, .4); },
     fanfare() {

@@ -3,7 +3,7 @@
 
 /* ---------------------------------------------------------------- world */
 const world = { fruit: [], pieces: [], drops: [], blades: [], pops: [], rings: [], blocks: [], mists: [], cuts: [], runs: [], drips: [], bursts: [], booms: [],
-                shocks: [], chains: [], sweeps: [] };
+                shocks: [], chains: [] };
 let timeScale = 1, simClock = 0, shake = 0;
 // Hit-stop (cinematic pass, 2026-12-03): a heavy cut or the blast freezes the world for a few frames (the blade, the
 // flashes and the camera keep moving), the beat that makes a hit land. Never in skip, never with reduced motion.

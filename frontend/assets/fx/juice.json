@@ -1,0 +1,77 @@
+{
+ "cell": {
+  "burst": [
+   288,
+   288
+  ],
+  "fan": [
+   360,
+   240
+  ]
+ },
+ "drop": 48,
+ "frames": 3,
+ "fruit": {
+  "H1": "red",
+  "H2": "golden",
+  "H3": "milk",
+  "H4": "milk",
+  "L1": "orange",
+  "L2": "apple",
+  "L3": "lemon",
+  "L4": "kiwi",
+  "SC": "golden",
+  "JM": "golden",
+  "FRZ": "ice",
+  "PW2": "blue",
+  "PW3": "purple",
+  "PW5": "orange",
+  "PW10": "golden"
+ },
+ "juice": {
+  "red": {
+   "tint": "#db2928",
+   "drops": 8
+  },
+  "golden": {
+   "tint": "#f3be25",
+   "drops": 8
+  },
+  "lemon": {
+   "tint": "#e1d87a",
+   "drops": 8
+  },
+  "milk": {
+   "tint": "#e0dfe0",
+   "drops": 8
+  },
+  "apple": {
+   "tint": "#e6c779",
+   "drops": 8
+  },
+  "orange": {
+   "tint": "#f99c19",
+   "drops": 8
+  },
+  "kiwi": {
+   "tint": "#9ec028",
+   "drops": 8
+  },
+  "ice": {
+   "tint": "#9dc2db",
+   "drops": 8
+  },
+  "blue": {
+   "tint": "#1c87eb",
+   "drops": 8
+  },
+  "purple": {
+   "tint": "#a02dd9",
+   "drops": 8
+  }
+ },
+ "size": [
+  1080,
+  576
+ ]
+}

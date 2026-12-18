@@ -4,26 +4,29 @@
 /* ---------------------------------------------------------------- slicing */
 const FXIMG = {};   // the Blender FX sheets
 let FXMETA = {};
-function juice(x, y, col, n = 18, power = 1, dx = 0, dy = 0) {
-  juiceDrops(x, y, col, n, power, dx, dy);
+function juice(x, y, col, n = 18, power = 1, dx = 0, dy = 0, id = null, vx = 0, vy = 0) {
+  // the splash itself: a photographed splash of this fruit's juice (fxkit.js splash) - with it, fewer loose drops
+  const fam = FX.juiceOf(id, col), real = FX.splash(x, y, fam, dx, dy, power, vx, vy);
+  juiceDrops(x, y, col, real ? Math.round(n * .5) : n, power, dx, dy, id);
   world.mists.push({ x, y, col, r0: S * .15, r1: S * .9 * power, age: 0, dur: .55 });
   // the stain it leaves on the wall (fxkit.js): the juice soaking into the wood, wet and lit at first, drying; a run
   // or two creeping down from it. The wall's stains fade slowly (see step).
-  FX.stain(x, y, col, power);
+  FX.stain(x, y, col, power, fam);
 }
-// juice in flight only (no stain, no mist): the drops and a fine spray
-function juiceDrops(x, y, col, n = 18, power = 1, dx = 0, dy = 0) {
+// juice in flight only (no stain, no mist): the drops and a fine spray (each one of the juice's photographed drops)
+function juiceDrops(x, y, col, n = 18, power = 1, dx = 0, dy = 0, id = null) {
+  const fam = FX.juiceOf(id, col);
   for (let i = 0; i < n; i++) {
     // most of the juice sprays along the stroke and out of the cut, some everywhere
     const along = Math.random() < .6, a = along ? Math.atan2(dy, dx) + (Math.random() - .5) * 1.4 + (Math.random() < .5 ? Math.PI / 2 : -Math.PI / 2) * .6
                                                   : Math.random() * Math.PI * 2;
     const v = (160 + Math.random() * 620) * power;
     world.drops.push({ x, y, vx: Math.cos(a) * v + dx * 220, vy: Math.sin(a) * v - 140 + dy * 220,
-                       r: 1.6 + Math.random() ** 2 * 5.5 * power, col, life: .45 + Math.random() * .6, juice: true });
+                       r: 1.6 + Math.random() ** 2 * 5.5 * power, col, fam, life: .45 + Math.random() * .6, juice: true });
   }
-  for (let i = 0; i < 14 * power; i++) {     // and a fine spray, fast and short-lived
+  for (let i = 0; i < (fam ? 6 : 14) * power; i++) {     // and a fine spray, fast and short-lived
     const a = Math.random() * Math.PI * 2, v = (500 + Math.random() * 700) * power;
-    world.drops.push({ x, y, vx: Math.cos(a) * v + dx * 200, vy: Math.sin(a) * v - 60 + dy * 200, r: .6 + Math.random() * .8, col,
+    world.drops.push({ x, y, vx: Math.cos(a) * v + dx * 200, vy: Math.sin(a) * v - 60 + dy * 200, r: .6 + Math.random() * .8, col, fam,
                        life: .18 + Math.random() * .25, juice: true, spray: true });
   }
 }
@@ -68,14 +71,14 @@ function slice(f, dirx, diry, style = "half") {
     world.pieces.push(p); pair.push(p);
   }
   const burst = () => {
-    juice(f.x, f.y, col, iai ? 26 : 22, (f.id === "JM" ? 2 : 1) * (iai ? 1.25 : 1), dx, dy);
+    juice(f.x, f.y, col, iai ? 26 : 22, (f.id === "JM" ? 2 : 1) * (iai ? 1.25 : 1), dx, dy, f.id, f.vx, f.vy);
     FX.cut(f, dx, dy);                       // beads, chunks, seeds, sparkles; a special fruit's burst
     SFX.squish(f.id);
     // (the juice that flew at the camera and stuck to the glass is gone: owner, 2026-12-17)
   };
   world.cuts.push({ x: f.x, y: f.y, ang: Math.atan2(dy, dx), len: f.size * (iai ? .75 : .6), col, age: 0, dur: iai ? .32 : .22 });
   if (iai && pair.length) {
-    juiceDrops(f.x, f.y, col, 5, .45, dx, dy);   // a thin spray as the blade passes; the rest when it comes apart
+    juiceDrops(f.x, f.y, col, 5, .45, dx, dy, f.id);   // a thin spray as the blade passes; the rest when it comes apart
     pair[0].onGo = () => { burst(); FX.glowFlash(f.x, f.y, col, f.size * 2.4, .3, .55); };
   } else burst();
 }
@@ -121,7 +124,7 @@ function splitPiece(p, born) {
     const wa = a + p.rot, ux = Math.cos(wa), uy = Math.sin(wa), R = p.size * .62;
     world.blades.push({ x0: p.x - ux * R, y0: p.y - uy * R, x1: p.x + ux * R, y1: p.y + uy * R, cx: p.x, cy: p.y, path: null, dur: .08, age: 0, glow: "#dff4ff", w: 6 });
     world.cuts.push({ x: p.x, y: p.y, ang: wa, len: p.size * .45, col: p.col, age: 0, dur: .18 });
-    juiceDrops(p.x, p.y, p.col, 7, .55, ux, uy);
+    juiceDrops(p.x, p.y, p.col, 7, .55, ux, uy, p.id);
   }
   SFX.chop();
 }
