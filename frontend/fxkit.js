@@ -808,7 +808,7 @@ const FX = (() => {
     if (now - layT > .15) layN = 0;
     layT = now; layN++;
     const crowd = layN <= 3 ? 1 : Math.max(.5, 1 - .12 * (layN - 3));
-    const k = .6 * p.size / (mm.fpx || w * .4) * rr(.88, 1.1) * Math.min(1.3, Math.max(.75, p.power)) * (crowd < 1 ? .85 : 1);
+    const k = .5 * p.size / (mm.fpx || w * .4) * rr(.88, 1.1) * Math.min(1.3, Math.max(.75, p.power)) * (crowd < 1 ? .85 : 1);
     const dw = w * k, dh = h * k, rot = mm.kind === "dir" ? p.ang + rr(-.12, .12) : rr(-.3, .3);
     // the splat's centre, from where the juice struck (its anchor in the tile)
     const o = mm.o || [.5, .5], ax = (.5 - o[0]) * dw, ay = (.5 - o[1]) * dh, cr = Math.cos(rot), sr = Math.sin(rot);
@@ -818,8 +818,8 @@ const FX = (() => {
     gs.save(); gs.translate(x, y); gs.rotate(rot);
     // (pale juices - coconut milk, the frost grape - lie thinner: a wall of white blots was louder than the fruit)
     const c3 = rgbOf(col), pale = Math.max(0, Math.min(1, ((c3[0] * .3 + c3[1] * .59 + c3[2] * .11) / 255 - .62) / .3)) * (1 - (Math.max(...c3) - Math.min(...c3)) / 255);
-    gs.globalAlpha = .22 * (1 - .4 * pale) * crowd; gs.drawImage(ink(im, "#190702", true), -dw / 2 + ox, -dh / 2 + oy, dw, dh);
-    gs.globalAlpha = (.64 - .3 * pale) * crowd; gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
+    gs.globalAlpha = .15 * (1 - .4 * pale) * crowd; gs.drawImage(ink(im, "#190702", true), -dw / 2 + ox, -dh / 2 + oy, dw, dh);
+    gs.globalAlpha = (.44 - .22 * pale) * crowd; gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
     gs.restore();
     if (!REDUCED) { trimWet(); wet.push({ L: wetLight(im, dw, dh, rot), x, y, t: 0, dur: rr(3.4, 4.8), ph: rr(0, TAU), a: crowd }); }
     const drips = ready(STAIN.drip);
@@ -843,7 +843,7 @@ const FX = (() => {
     const src = ink(d.im, d.col), sh = src.height;
     const s0 = Math.max(0, Math.min(sh, (d.painted - Y0) / Hd * sh)), s1 = Math.max(0, Math.min(sh, (r1 - Y0) / Hd * sh));
     if (s1 - s0 > .01) {
-      gs.save(); gs.setTransform(1, 0, 0, 1, 0, 0); gs.globalAlpha = .7;
+      gs.save(); gs.setTransform(1, 0, 0, 1, 0, 0); gs.globalAlpha = .5;
       gs.drawImage(src, 0, s0, src.width, s1 - s0, (d.x - d.w / 2) * DPR, d.painted, d.w * DPR, r1 - d.painted);
       gs.restore();
     }
@@ -979,7 +979,7 @@ const FX = (() => {
     if (power > 1.1) { w.burst += 1.4; w.sheet += 1; w.fan += .8; }
     if (power >= 2) { w.burst += 2; w.pulp += 1.5; w.mist *= .3; }
     if (slow) { w.sheet += 2; w.blob += 1.6; w.mist *= .6; }
-    if (look === "milk") { w.pulp += 1.6; w.blob += 1.4; w.mist *= .3; w.sheet *= .6; }
+    if (look === "milk") { w.pulp += .5; w.blob += .3; w.mist *= .8; }
     if (look === "ice") { w.mist += 1.6; w.sheet += 1; w.pulp *= .2; w.blob *= .5; }
     if (crowd > 2) { w.mist += 1; w.fan += 1; w.sheet *= .4; w.blob *= .4; w.burst *= .6; }
     let tot = 0;
@@ -1016,7 +1016,7 @@ const FX = (() => {
     const r = dice(fam, power), ang = Math.atan2(dy, dx) || r() * Math.PI;
     const pk = pickSplash(fam, ang, power, n, r), sp = JUICE.meta.splash[pk.name];
     lastSplash = pk.name;
-    const D = (opt.size || S * FRUIT_SCALE) * (power > 1 ? 1 + (power - 1) * .22 : 1) * (.94 + r() * .14) * (crowd < 1 ? .85 : 1);
+    const D = (JUICE.meta.juice[fam].look === "milk" ? .85 : 1) * (opt.size || S * FRUIT_SCALE) * (power > 1 ? 1 + (power - 1) * .22 : 1) * (.94 + r() * .14) * (crowd < 1 ? .85 : 1);
     splashes.push({ fam, sp, x, y, vx: vx * .2, vy: vy * .2, rot: pk.rot, flip: pk.flip, k: D / JUICE.meta.fd, t: 0,
                     dur: DUR[sp.kind] * (.92 + r() * .16) * (power >= 2 ? 1.2 : 1), a: crowd });
     return sp.kind;
@@ -1042,7 +1042,8 @@ const FX = (() => {
     }
     return scr;
   }
-  const LOOK_A = { juice: 1, milk: 1, ice: .72 };
+  // (toned down at the owner's word, 2026-12-18: coconut milk came out as big opaque white sheets over the board)
+  const LOOK_A = { juice: 1, milk: .78, ice: .72 };
   // (reused every frame, no garbage: the frames to draw - 8 numbers each - and the juices on screen)
   const DR = [], fams = [];
   let nd = 0, bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
@@ -1107,7 +1108,6 @@ const FX = (() => {
       t.globalCompositeOperation = "source-over";
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = LOOK_A[j.look] || 1;
       ctx.drawImage(sc.t, 0, 0, bw, bh, x0, y0, bw, bh);
-      if (j.look === "milk") ctx.drawImage(sc.t, 0, 0, bw, bh, x0, y0, bw, bh);   // (milk lies thick: twice over)
     }
     ctx.restore();
   }
