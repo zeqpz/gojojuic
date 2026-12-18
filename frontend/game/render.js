@@ -331,11 +331,12 @@ function draw(rdt = 0) {
   }
   camApply(g);
   FX.drawRoom(g);                           // warm bokeh and dust in the light, behind everything
-  for (const r of world.rings) {
-    const k = r.age / r.dur;
-    g.save(); g.globalAlpha = (1 - k) * r.a; g.strokeStyle = r.col; g.lineWidth = r.w * (1 - k) + 1;
-    g.beginPath(); g.arc(r.x, r.y, r.r0 + (r.r1 - r.r0) * (1 - (1 - k) ** 3), 0, Math.PI * 2); g.stroke(); g.restore();
+  for (const r of world.rings) {                // rings of bent air (bubble rings, below): the bend, then the film
+    const k = r.age / r.dur, rad = r.r0 + (r.r1 - r.r0) * (1 - (1 - k) ** 3), f = (1 - k) ** 1.4 * r.a;
+    drawWarp(r.x, r.y, rad, Math.max(S * .06, rad * .07) * (.6 + r.w / 20), .035, f * .9);
+    drawBubble(r.x, r.y, rad, f * Math.min(1, .3 + r.w / 16), r.col);
   }
+  drawShocks(false);                           // the shockwaves bend the wall here, behind the fruit
   // the wet stains and the drips running down are on the board, so they are clipped to its planks too
   FX.drawWet(g);                             // wet stains catching the light, drying; running drips' beads
   FX.drawMists(g, world.mists);              // a soft puff of juice where a fruit was cut
@@ -426,7 +427,7 @@ function draw(rdt = 0) {
   g.restore();
   for (const b of world.blades) drawBlade(b);
   for (const b of world.booms) drawSheet(b, FXIMG.boom, FXMETA.boom, true);
-  drawShocks();                              // the blast's shockwaves (and the combo's), over the fireball
+  drawShocks(true);                          // the shockwaves' film (the blast's, the combo's), over the fireball
   FX.drawTop(g);                             // burst flares and rays, lightning
   for (const p of world.pops) drawPop(p);
   if (cam.cine > .01) {                      // the close-up's vignette, in screen space
@@ -472,18 +473,72 @@ function drawGrade() {
 }
 // a shockwave: a bright front ring and, behind it, a dark band of pressure (the air pushed away from the blast)
 const shock = (x, y, r1, dur = .55, col = "#fff2c8", r0 = S * .3, delay = 0) => {
-  world.shocks.push({ x, y, r0, r1, dur, col, age: -delay, dark: false });
-  world.shocks.push({ x, y, r0, r1: r1 * 1.18, dur: dur * 1.3, col, age: -delay - .04, dark: true });
+  world.shocks.push({ x, y, r0, r1, dur, col, age: -delay });
 };
-function drawShocks() {
+// a shockwave: a stronger, wider bend of the wall behind the fruit (front false), its film over the fireball (true)
+function drawShocks(front) {
   for (const s of world.shocks) {
     if (s.age < 0) continue;
-    const k = s.age / s.dur, e = 1 - (1 - k) ** 3, r = s.r0 + (s.r1 - s.r0) * e;
+    const k = s.age / s.dur, e = 1 - (1 - k) ** 3, r = s.r0 + (s.r1 - s.r0) * e, f = (1 - k) ** 1.5;
+    if (front) drawBubble(s.x, s.y, r, f * .55, s.col);
+    else drawWarp(s.x, s.y, r, Math.max(S * .1, r * .1), .06, f);
+  }
+}
+
+/* ---------------------------------------------------------------- bubble rings */
+// (owner, 2026-12-17: the rings - the bomb's ticks above all - read as flat CSS circles: "realistic, barely visible,
+// with blur, like how light looks in a bubble: warped and transparent".) A ring is a wave of bent air now. drawWarp:
+// a band of the wall behind it (and its stains) magnified a few percent about the ring's centre, so the wall swells
+// outward under it - behind the fruit. drawBubble: a soft soap-film rim over that - pale colour wandering round it,
+// a bright crescent of light up-left and a faint one down-right, its inner edge a shade dark. Nothing is stroked.
+const BUB = new Map(), BUB_RIM = .74, BUB_W = .085;   // the rim's radius and half-width, in the sprite's half-size
+function bubbleSprite(col = "#ffffff") {
+  let c = BUB.get(col);
+  if (c) return c;
+  const N = PHONE ? 160 : 256, h = N / 2, raw = document.createElement("canvas");
+  raw.width = raw.height = N;
+  const x = raw.getContext("2d"), img = x.createImageData(N, N), d = img.data;
+  const n = parseInt(col.slice(1, 7), 16), tr = (n >> 16 & 255) / 255, tg = (n >> 8 & 255) / 255, tb = (n & 255) / 255;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const dx = (i + .5 - h) / h, dy = (j + .5 - h) / h, u = (Math.hypot(dx, dy) - BUB_RIM) / BUB_W;
+    if (u < -3.4 || u > 3.4) continue;
+    const a = Math.atan2(dy, dx);
+    const ph = 1.9 * u + 1.6 * Math.sin(2 * a + .6) + .8 * Math.sin(5 * a - 1.1);   // the film's thickness, wandering
+    const fr = .62 + .1 * Math.cos(2.2 * ph) + .2 * tr, fg = .62 + .1 * Math.cos(2.2 * ph - 2.1) + .2 * tg, fb = .62 + .1 * Math.cos(2.2 * ph - 4.2) + .2 * tb;
+    const la = Math.cos(a + 2.36);                                                   // the light, from up-left
+    const lf = .24 * Math.exp(-u * u * 1.5);
+    const ls = .85 * (Math.pow(Math.max(0, la), 7) * Math.exp(-(u + .3) * (u + .3) * 2.5) + .3 * Math.pow(Math.max(0, -la), 12) * Math.exp(-(u - .4) * (u - .4) * 2.5));
+    const aL = Math.min(1, lf + ls), aD = .2 * Math.exp(-(u + 1.6) * (u + 1.6) * 2.2), A = aL + aD * (1 - aL);
+    if (A < .004) continue;
+    const w = ls / Math.max(1e-4, lf + ls), k = (i + j * N) * 4, m = 255 * aL / A;
+    d[k] = Math.min(255, (fr * (1 - w) + w) * m); d[k + 1] = Math.min(255, (fg * (1 - w) + w) * m); d[k + 2] = Math.min(255, (fb * (1 - w) + w) * m);
+    d[k + 3] = 255 * A;
+  }
+  x.putImageData(img, 0, 0);
+  c = document.createElement("canvas"); c.width = c.height = N;
+  const y = c.getContext("2d");
+  if ("filter" in y) y.filter = `blur(${(N / 160).toFixed(1)}px)`;               // (soft: never a crisp line)
+  y.drawImage(raw, 0, 0);
+  BUB.set(col, c);
+  return c;
+}
+function drawBubble(x, y, r, a, col) {
+  if (a <= .005 || r <= 1) return;
+  const R = r / BUB_RIM;
+  g.save(); g.globalAlpha = Math.min(1, a); g.drawImage(bubbleSprite(col), x - R, y - R, R * 2, R * 2); g.restore();
+}
+function drawWarp(x, y, r, band, m, a) {
+  const src = typeof dof !== "undefined" && dof.sharp;
+  if (!src || PHONE || REDUCED || a <= .01 || gov.q < .6 || r < 4) return;
+  a *= Math.max(.25, Math.min(1, 5 * S / r));          // (a wide one fades: it reaches the lanterns, not in the copy)
+  for (const [bw, mm, aa] of [[1, .55, .5], [.45, 1, .8]]) {   // a wide soft bend, then a stronger narrow core
+    const ro = r + band * bw, ri = Math.max(0, r - band * bw), z = 1 + m * mm;
     g.save();
-    if (s.dark) { g.globalAlpha = .32 * (1 - k); g.strokeStyle = "#1e0a02"; g.lineWidth = S * .55 * (1 - k) + 2; }
-    else { g.globalCompositeOperation = "lighter"; g.globalAlpha = .9 * (1 - k) ** 1.5; g.strokeStyle = s.col; g.lineWidth = S * .24 * (1 - k) + 2; }
-    g.beginPath(); g.arc(s.x, s.y, r, 0, Math.PI * 2); g.stroke();
-    if (!s.dark) { g.globalAlpha *= .8; g.strokeStyle = "#ffffff"; g.lineWidth = Math.max(1, S * .06 * (1 - k)); g.stroke(); }
+    g.beginPath(); g.arc(x, y, ro, 0, Math.PI * 2); g.arc(x, y, ri, 0, Math.PI * 2, true); g.clip();
+    g.globalAlpha = a * aa;
+    g.translate(x * (1 - z), y * (1 - z)); g.scale(z, z);
+    g.drawImage(src, 0, 0, W, H);
+    g.drawImage(stain, 0, 0, W, H);
     g.restore();
   }
 }

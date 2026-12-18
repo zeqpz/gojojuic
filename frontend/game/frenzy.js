@@ -54,7 +54,7 @@ function setRoom(name) {
 // hall, with the room's plate over it when one is up - drawn at a quarter size and blurred, once per room and window
 // size, and faded in over the wall as the camera closes in (camUpdate), so a close-up shows the fruit sharp in front
 // of a soft wall. Never blurred live: a CSS blur on the moving wall would be redone every frame. Not on a phone.
-const dof = { cv: null, key: "", base: null, op: -1 };
+const dof = { cv: null, key: "", base: null, op: -1, sharp: null };
 function dofPaint() {
   const cv = $("bgBlur");
   if (!cv || PHONE || REDUCED || !W) return;
@@ -79,6 +79,17 @@ function dofPaint() {
     cover(dof.base);
     if (up) cover(up);
     x.filter = "none";
+    // ...and the same wall, sharp, at half size: what the bubble rings bend (render.js drawWarp)
+    const sw = Math.max(2, Math.round(W / 2)), sh = Math.max(2, Math.round(H / 2));
+    const sc = dof.sharp || (dof.sharp = document.createElement("canvas")), y = sc.getContext("2d");
+    sc.width = sw; sc.height = sh;
+    const cover2 = im => {
+      const k = Math.max(sw / im.naturalWidth, sh / im.naturalHeight), dw = im.naturalWidth * k, dh = im.naturalHeight * k;
+      y.drawImage(im, (sw - dw) / 2, 0, dw, dh);
+    };
+    y.fillStyle = "#1a0605"; y.fillRect(0, 0, sw, sh);
+    cover2(dof.base);
+    if (up) cover2(up);
   };
   if (dof.base.complete && dof.base.naturalWidth) paint(); else dof.base.addEventListener("load", paint, { once: true });
 }

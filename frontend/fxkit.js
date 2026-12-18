@@ -368,11 +368,23 @@ const FX = (() => {
     }
     return { pts, age: 0, dur: rnd(.12, .26), w: rnd(.8, 1.3) };
   }
+  // An arc of current (2026-12-17: the old one was three flat neon tubes, "basic" to the owner's eye): a hair of
+  // white-hot core that thins toward its far end, inside a faint haze of its colour that adds light, never covers it.
   function strokeBolt(ctx, pts, col, hot, w, a) {
-    for (const [c, lw, al] of [[col, 10, .32], [hot, 4.2, .8], ["#ffffff", 1.6, 1]]) {
-      ctx.strokeStyle = c; ctx.globalAlpha = al * a; ctx.lineWidth = lw * w;
-      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const q of pts) ctx.lineTo(q[0], q[1]); ctx.stroke();
+    const n = pts.length;
+    if (n < 2) return;
+    const path = (i0, i1) => { ctx.beginPath(); ctx.moveTo(pts[i0][0], pts[i0][1]); for (let i = i0 + 1; i <= i1; i++) ctx.lineTo(pts[i][0], pts[i][1]); };
+    const op = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = "lighter"; ctx.lineCap = ctx.lineJoin = "round";
+    ctx.strokeStyle = col; ctx.globalAlpha = .1 * a; ctx.lineWidth = 9 * w; path(0, n - 1); ctx.stroke();   // the haze
+    ctx.globalAlpha = .2 * a; ctx.lineWidth = 3.4 * w; path(0, n - 1); ctx.stroke();
+    const cut = [0, Math.floor(n / 3), Math.floor(n * 2 / 3), n - 1];                                        // the core, tapering
+    for (let s = 0; s < 3; s++) {
+      if (cut[s + 1] <= cut[s]) continue;
+      ctx.strokeStyle = s ? hot : "#ffffff"; ctx.globalAlpha = a * (1 - s * .22); ctx.lineWidth = Math.max(.5, 1.5 * w * (1 - s * .3));
+      path(cut[s], cut[s + 1]); ctx.stroke();
     }
+    ctx.globalCompositeOperation = op;
   }
   const flick = k => k < .35 || (k > .5 && k < .8);         // on, off, on, gone
   // B (the context's transform as it was, screen shake included) x translate(x, y) x rotate(a)

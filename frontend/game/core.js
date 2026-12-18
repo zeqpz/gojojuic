@@ -100,6 +100,7 @@ async function loadArt(progress) {
   // 2026-12-03). They have their own meta (frame lists, fuse track); other touch screens keep the 3/4-size set.
   META = await (await fetch(PHONE ? "assets/fruit/s/meta.json" : "assets/fruit/meta.json")).json();
   FX.warm();                                 // the glows, flares and rays the FX kit stamps, built while it loads
+  for (const c of ["#ffffff", "#ff3b2b", "#9ad7ff", "#bfe4ff", "#ffd84a", "#ffe2a8", "#fff2b0", "#ffb347", "#ff7ab0", "#ffe27a", "#fff2c8"]) bubbleSprite(c);
   // the parchment the bonus card and the win screen are written on: fetched with the game, not when the card comes up
   // (on a slow line the card stood for seconds as dark ink on a dark wall until its paper arrived)
   loadImg(new Image(), "assets/win/paper.webp");

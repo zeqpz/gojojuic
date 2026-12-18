@@ -381,7 +381,7 @@ function totalWinScreen(amount, { total = true, summary = null, cut = false } = 
       const rg = document.createElement("i");
       rg.className = "twring"; rg.style.setProperty("--lvl", lvl); rg.setAttribute("aria-hidden", "true");
       wrap.querySelector(".twin").appendChild(rg);
-      setTimeout(() => rg.remove(), 900);
+      setTimeout(() => rg.remove(), 1150);
     };
     // the figure lands: a heavier punch, a flash, a burst of sparks off the sheet
     let landed = false;

@@ -51,3 +51,24 @@ body.winup #haze, body.winup #hazeFront { opacity: 0; transition: opacity .5s; }
 @media (prefers-reduced-motion: reduce) { #haze .mist, #hazeFront .mist { animation: none; } }
 /* depth of field: a soft copy of the wall (game.js dofPaint) fades in over it as the camera closes in */
 #bgBlur { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; opacity: 0; pointer-events: none; will-change: opacity; }
+
+/* ---- sparks as hot embers (2026-12-17, owner: "change anything that's basic and doesn't look realistic") ----
+   The bursts (winscreen.js sparkBurst, bonus.css / win.css) were flat dots and dashes with a dark cartoon outline.
+   Now: a white-hot core in a soft glow of its colour, screen-blended so it adds light; a streak is a spark seen
+   moving - a bright head (it points the way it flies) and a tail that fades out behind; they flicker as they cool. */
+.sparks i {
+  width: calc(5px * var(--sz, 1)); height: calc(5px * var(--sz, 1)); margin: calc(-2.5px * var(--sz, 1)) 0 0 calc(-2.5px * var(--sz, 1));
+  background: radial-gradient(circle, #fff 0 28%, currentColor 52%, transparent 74%);
+  box-shadow: 0 0 calc(5px * var(--sz, 1)) currentColor, 0 0 calc(14px * var(--sz, 1)) color-mix(in srgb, currentColor 40%, transparent);
+  mix-blend-mode: screen;
+  animation: spark var(--dur, .9s) cubic-bezier(.15, .7, .35, 1) forwards, ember .11s steps(2) infinite;
+}
+.sparks i.streak {
+  width: calc(28px * var(--sz, 1)); height: calc(2.4px * var(--sz, 1)); margin: calc(-1.2px * var(--sz, 1)) 0 0 calc(-14px * var(--sz, 1));
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 55%, transparent) 55%, currentColor 85%, #fff);
+  box-shadow: 0 0 calc(5px * var(--sz, 1)) color-mix(in srgb, currentColor 70%, transparent);
+}
+@keyframes ember { 50% { filter: brightness(1.5); } }
+html.mob .sparks i { box-shadow: none; animation: spark var(--dur, .9s) cubic-bezier(.15, .7, .35, 1) forwards; }
+@media (prefers-reduced-motion: reduce) { .sparks { display: none; } }
