@@ -104,7 +104,7 @@ async function loadArt(progress) {
   // the parchment the bonus card and the win screen are written on: fetched with the game, not when the card comes up
   // (on a slow line the card stood for seconds as dark ink on a dark wall until its paper arrived)
   loadImg(new Image(), "assets/win/paper.webp");
-  const stains = FX.loadStains();            // the wall stains' layers (tools/stain_layers.py)
+  const stains = FX.loadStains();            // the wall residue's list (tools/blender/juice_wall.py; its pictures load behind)
   try {
     FXMETA = await (await fetch("assets/fx/fx.json")).json();
     for (const k of Object.keys(FXMETA)) {
@@ -144,9 +144,9 @@ async function loadArt(progress) {
       return t;
     } catch (e) { return bm; }
   };
-  // the photographed juice splashes and flesh (tools/gen_splash.py, gen_chunks.py: ~3.8 MB, ~1 MB on a phone): after
-  // the fruit, so they don't share the line with them, and not waited for - each becomes a GPU texture as it lands (they
-  // are scaled every frame), and until then its fruit throws the old beads
+  // the juice splashes (Blender liquid sims, tools/blender/juice_splash.py: one grey atlas for every juice) and the
+  // photographed flesh (tools/gen_chunks.py): after the fruit, so they don't share the line with them, and not waited
+  // for - each becomes a GPU texture as it lands (they are scaled every frame), and until then a cut throws the old beads
   FX.loadJuice(im => bitmaps ? fetch(im.src).then(r => r.blob()).then(b => createImageBitmap(b)).then(onGpu) : Promise.resolve(im));
   await Promise.all(Object.entries(SHEETS).map(([id, im]) => bitmaps
     ? fetch(im.src).then(r => r.blob()).then(b => createImageBitmap(b)).then(bm => { SHEETS[id] = onGpu(bm); }, () => im.decode && im.decode().catch(() => 0))

@@ -53,7 +53,10 @@ const ENTRANCES = [
 ];
 function dropBoard(e, catchIt = false) {
   curWave++;
-  const pace = Math.min(1.7, e.pace * (e.frenzy ? 1.1 : 1));
+  // a frenzy no longer races (owner, 2026-12-17: "the bonus goes way to fast like its unwatchable"): the book's pace
+  // climbs .025 a wave, which had the frenzy at 1.7x (gravity 2.9x) by wave 22 and every throw over in half a second.
+  // Frenzy waves keep near the base game's pace, rising only a little over the run, so each throw can be followed.
+  const pace = e.frenzy ? Math.min(1.12, 1 + (e.pace - 1) * .3) : Math.min(1.7, e.pace);
   const FALL = .95;  // overall fall speed: 10% slower (owner, 2026-11-18), then a touch quicker (2026-12-04: "slightly faster")
   const g = 720 * (H / 786) * pace * pace * FALL * FALL;   // a touch floaty: they fall a little slower than real   // so the bottom row is still on screen when the last fruit pops
   const jobs = (e.power || []).length + (e.wins || []).length + ((e.scatters || []).length >= 3 ? 1 : 0) + (e.bomb ? 2 : 0);
@@ -69,7 +72,7 @@ function dropBoard(e, catchIt = false) {
   const conv = !state.skip && !e.bomb && !REDUCED;
   const R = Math.random, ent = ENTRANCES[Math.floor(R() * ENTRANCES.length)], side = R() < .5 ? -1 : 1;
   // the throw's pull: strong enough that the top row (the highest climb) gets there in tTop
-  const tTop = (e.frenzy ? .92 : 1.05) / pace, c0 = TOSS_C;
+  const tTop = (e.frenzy ? 1.1 : 1.05) / pace, c0 = TOSS_C;
   const gT = (H + S * .95 - cell(0, 0).y) * c0 / ((Math.exp(c0 * tTop) - 1) / c0 - tTop);
   for (let r = 3; r >= 0; r--) {
     const rowJ = (Math.random() - .5) * S * .03;            // the row as a whole sags or leads a touch
@@ -187,7 +190,7 @@ async function playWave(e) {
     if (big) {                                        // the camera leans in on the peach before the blade comes
       const first = !peachAt.length;
       camFocus([f], { z: e.frenzy ? 1.6 : 1.8, roll: (Math.random() < .5 ? -1 : 1) * (e.frenzy ? .02 : .032) });
-      if (first) { SFX.music.duck(.6, 400); await sleep(e.frenzy ? 150 : 260); }
+      if (first) { SFX.music.duck(.6, 400); await sleep(e.frenzy ? 220 : 260); }
       else await sleep(120);
     }
     await swipe(f.x - S * .7, f.y + S * .5, f.x + S * .7, f.y - S * .5, big ? 130 : 110, p.kind === "mult" ? "#b9a2ff" : "#bff0ff", big ? 20 : 16);
@@ -218,7 +221,7 @@ async function playWave(e) {
       frost();
       later(520, () => setBomb(p.bombChance, true));
     }
-    await sleep(big ? (e.frenzy ? 300 : 520) : 40);   // (a peach: held on its burst in slow motion)
+    await sleep(big ? (e.frenzy ? 440 : 520) : 40);   // (a peach: held on its burst in slow motion)
   }
   if (peachCine && !e.wins.length) {                  // no line to multiply: the moment was the peach's alone
     camFocus(null); SFX.music.duck(1, 700);
@@ -285,9 +288,9 @@ async function playWave(e) {
         await sleep(Math.max(i < e.wins.length - 1 ? 110 : 170, iaiWait(e.wins[i])));   // hold on the juice in slow motion
       }
     } else {
-      await sleep(e.frenzy ? 110 : 200);
+      await sleep(e.frenzy ? 170 : 200);
       // every paying line picked out at once (each line's fruit one after another), then the blades
-      await Promise.all(e.wins.map(w => lockLine(w, e.frenzy ? 34 : 45)));
+      await Promise.all(e.wins.map(w => lockLine(w, e.frenzy ? 40 : 45)));
       const cuts = [];
       for (const w of e.wins) cuts.push(await cutLine(w, true));
       await Promise.all(cuts);

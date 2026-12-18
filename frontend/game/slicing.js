@@ -5,13 +5,16 @@
 const FXIMG = {};   // the Blender FX sheets
 let FXMETA = {};
 function juice(x, y, col, n = 18, power = 1, dx = 0, dy = 0, id = null, vx = 0, vy = 0) {
-  // the splash itself: a photographed splash of this fruit's juice (fxkit.js splash) - with it, fewer loose drops
-  const fam = FX.juiceOf(id, col), real = FX.splash(x, y, fam, dx, dy, power, vx, vy);
-  juiceDrops(x, y, col, real ? Math.round(n * .5) : n, power, dx, dy, id);
+  // the splash itself: real liquid, simulated and rendered in Blender (fxkit.js splash), as big as the fruit - with
+  // it, fewer loose drops
+  const fam = FX.juiceOf(id, col), size = S * ((id && SIZE[id]) || 1) * FRUIT_SCALE;
+  const kind = FX.splash(x, y, fam, dx, dy, power, vx, vy, { size });
+  juiceDrops(x, y, col, kind ? Math.round(n * .4) : n, power, dx, dy, id);
   world.mists.push({ x, y, col, r0: S * .15, r1: S * .9 * power, age: 0, dur: .55 });
-  // the stain it leaves on the wall (fxkit.js): the juice soaking into the wood, wet and lit at first, drying; a run
-  // or two creeping down from it. The wall's stains fade slowly (see step).
-  FX.stain(x, y, col, power, fam);
+  // the juice it throws at the wall behind (fxkit.js stain): a splat to match the splash - along the stroke for a
+  // fan - landing a moment later, wet and lit at first, drying; a run or two creeping down from it. The wall's stains
+  // fade slowly (see step).
+  FX.stain(x, y, col, power, fam, kind || null, Math.atan2(dy, dx), size);
 }
 // juice in flight only (no stain, no mist): the drops and a fine spray (each one of the juice's photographed drops)
 function juiceDrops(x, y, col, n = 18, power = 1, dx = 0, dy = 0, id = null) {

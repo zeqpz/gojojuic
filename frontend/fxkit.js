@@ -11,13 +11,13 @@
  *            (Xtreme) lightning crackling at the edges
  *   juice    drops in flight are glossy lit beads stretched along their flight; strings of beads hang together by
  *            thin filaments; a fine spray and a soft mist at the cut
- *   stains   the juice that hits the wall soaks into the wood: each splat and drip (OpenRouter renders, turned into
- *            density / glint / shape layers by tools/stain_layers.py) is tinted and MULTIPLIED into the wood (the
- *            #stain canvas blends with mix-blend-mode: multiply) so the grain shows through - thin film at the
- *            edges, deep where it pools, a darker drying rim - and while it is wet it is lit in screen space from
- *            the room's light (top left, like the fruit): a bright rim where it faces the light, a dark rim away
- *            from it, a sheen and its glints, all fading as it dries. Drips creep down painting as they go, led by
- *            a glossy bead; stray drops leave small elongated stains where they land
+ *   splashes a cut throws a splash of its own juice: real liquid, Mantaflow FLIP sims rendered with Cycles
+ *            (tools/blender/juice_splash.py), flipbooks in one grey atlas tinted per juice as they are drawn
+ *   stains   the juice reaches the wall behind: a splat and runs rendered in Blender (tools/blender/juice_wall.py),
+ *            laid on the #stain canvas in the juice's colour - a dark edge on its shadow side, a paler core - and
+ *            while it is wet it is lit from the room's light (top left, like the fruit): a bright rim, a dark rim
+ *            away from it, and the render's own highlights sliding as the camera moves, all fading as it dries.
+ *            Drips creep down painting as they go, led by a glossy bead; stray drops leave small elongated stains
  * Loaded before the game's files (game/*.js); reads their globals (world, W, H, S, DPR, META, SPRITE, REDUCED) only when called.
  * Additive layers are drawn with "lighter". The pool is capped so a busy frenzy stays cheap. */
 "use strict";
@@ -711,49 +711,70 @@ const FX = (() => {
     ctx.restore();
   }
 
-  /* ------------------------------------------------------------------ stains on the wall */
-  const STAIN = { splat: [], drip: [], meta: {} }, wet = [], WET_MAX = PHONE ? 12 : 40;
+  /* ------------------------------------------------------------------ stains on the wall (tools/blender/juice_wall.py, pack_wall.py) */
+  // The juice a cut throws reaches the wall behind the fruit a moment later and stays there (owner, 2026-12-17: "leave
+  // residue on the back wall with a watery reflection"). Each piece is real liquid rendered in Blender: a splat - a
+  // fruit's juice thrown at a wall (FLIP): a film with fingers and beads round its rim and satellite drops - and runs
+  // creeping down from it (a wavering strand with a bead at its head). Four tiles each (pack_wall.py): the juice
+  // (its rendered shading, and how much lies there), the highlights with the window light on the left, how thick it
+  // stands, the highlights with the window on the right. The juice, hard-lit with the juice colour, is laid on the wall
+  // canvas (#stain) over a dark edge on its shadow side. While it is wet it is lit (wetLight): a bright rim where the
+  // thick juice faces the room's light (top left), a dark rim away from it, and the render's own sheen and glints -
+  // which slide between the left- and right-lit renders as the camera moves, and drift a little with time, like a
+  // window reflected in a wet surface. It all fades as the juice dries (and the wall canvas itself fades slowly:
+  // render.js step). The splat matches the splash: a fan leaves a long splat along the stroke, pulp a heavy pool, a
+  // spray a spatter; it lands as the splash reaches the wall (stepSplash), not at the cut.
+  const STAIN = { splat: [], drip: [], meta: { tiles: 4, splat: {}, drip: {} } }, wet = [], WET_MAX = PHONE ? 12 : 40;
+  const NT = () => STAIN.meta.tiles || 3;
   function loadStains() {
-    for (const kind of ["splat", "drip"]) for (let i = 1; i <= 4; i++) {
-      const im = new Image(); loadImg(im, `assets/fx/stain_${kind}${i}.webp`); im.dataset.name = kind + i; STAIN[kind].push(im);
-    }
-    return fetch("assets/fx/stains.json").then(r => r.json()).then(m => { STAIN.meta = m; }).catch(() => {});
+    // (only the list is waited for; the pictures come in behind the loading screen, and until one has the wall stays clean)
+    return fetch("assets/fx/stain_sim.json").then(r => r.json()).then(m => {
+      STAIN.meta = m;
+      for (const kind of ["splat", "drip"]) for (const name of Object.keys(m[kind] || {})) {
+        const im = new Image(); loadImg(im, `assets/fx/stain_${name}.webp`); im.dataset.name = name; STAIN[kind].push(im);
+      }
+    }).catch(() => {});
   }
   const ready = ims => ims.filter(im => im.complete && im.naturalWidth);
   // The colour a stain sits on the wall in: the juice, a touch deeper than in flight. (Visual pass, 2026-12-13: the
   // stain canvas used to MULTIPLY the wall with a much darkened juice - right on pale wood, but the halls are dark
   // lacquer and every stain came out a black ink blot. Now the juice keeps its colour and lies on the wall as a film
-  // - #stain has no blend mode any more - over a dark edge on its shadow side, with a paler core where it stands
-  // thick: see stain().)
+  // - #stain has no blend mode any more - over a dark edge on its shadow side, shaded as it was rendered: see
+  // laySplat.)
   const wetMul = col => { const c = rgbOf(col).map(v => Math.round(255 * Math.pow(v / 255, 1.12) * .9)); return `rgb(${c[0]},${c[1]},${c[2]})`; };
-  function ink(im, col, raw = false) {                       // the density tile, tinted (per sprite and colour)
+  function ink(im, col, raw = false) {                       // the juice tile in a colour (per sprite and colour)
     return once(`ink:${im.dataset.name}:${col}:${raw ? 1 : 0}`, () => {
-      const w = im.naturalWidth / 3, h = im.naturalHeight, [c, x] = canvas(w, h);
-      x.drawImage(im, 0, 0, w, h, 0, 0, w, h);
-      x.globalCompositeOperation = "source-in"; x.fillStyle = raw ? col : wetMul(col); x.fillRect(0, 0, w, h);
+      // the render's own shading hard-lit onto the colour (grey .5 = the colour, as the splashes), cut to its density
+      const w = im.naturalWidth / NT(), h = im.naturalHeight, [c, x] = canvas(w, h);
+      x.fillStyle = raw ? col : wetMul(col); x.fillRect(0, 0, w, h);
+      x.globalCompositeOperation = "hard-light"; x.drawImage(im, 0, 0, w, h, 0, 0, w, h);
+      x.globalCompositeOperation = "destination-in"; x.drawImage(im, 0, 0, w, h, 0, 0, w, h);
       return c;
     });
   }
-  const paler = col => { const c = rgbOf(col).map(v => Math.round(v + (255 - v) * .42)); return `rgb(${c[0]},${c[1]},${c[2]})`; };
-  // The light on one wet stain, built in screen space whichever way the stain is turned: its density drawn turned
-  // and scaled; what is left of it once a copy nudged away from the light is cut out is the rim facing the light;
-  // the same the other way round, darkened, is the rim in shadow. Plus a faint sheen and the render's own glints.
-  // One canvas, gloss on the left half, shade on the right.
+  // The light on one wet stain, built in screen space whichever way the stain is turned: its height drawn turned and
+  // scaled; what is left of it once a copy nudged away from the light is cut out is the rim facing the light; the same
+  // the other way round, darkened, is the rim in shadow; plus a faint sheen and the render's highlights. One canvas in
+  // three: the gloss with the left-lit highlights, the shade, the gloss with the right-lit ones.
   function wetLight(im, dw, dh, rot) {
-    const sc = Math.min(PHONE ? 1 : 1.5, DPR), w = im.naturalWidth / 3, h = im.naturalHeight, cs = Math.cos(rot), sn = Math.sin(rot);
+    const nt = NT(), sc = Math.min(PHONE ? 1 : 1.25, DPR), w = im.naturalWidth / nt, h = im.naturalHeight, cs = Math.cos(rot), sn = Math.sin(rot);
     const bw = Math.abs(dw * cs) + Math.abs(dh * sn) + 8, bh = Math.abs(dw * sn) + Math.abs(dh * cs) + 8;
-    const cw = Math.ceil(bw * sc), ch = Math.ceil(bh * sc), [c, x] = canvas(cw * 2, ch);
+    const cw = Math.ceil(bw * sc), ch = Math.ceil(bh * sc), [c, x] = canvas(cw * 3, ch);
     const d = Math.max(.9, Math.min(2.4, dw * .008)) * sc;
     const put = (src, ox, dx, dy) => {
       x.setTransform(cs, sn, -sn, cs, ox + cw / 2 + dx, ch / 2 + dy);
       x.drawImage(im, src * w, 0, w, h, -dw * sc / 2, -dh * sc / 2, dw * sc, dh * sc);
     };
-    x.globalAlpha = .75; put(2, 0, 0, 0);                                         // where the juice stands thick...
-    x.globalCompositeOperation = "destination-out"; x.globalAlpha = 1; put(2, 0, d, d * 1.15);   // ...less a copy nudged off the light
-    x.globalCompositeOperation = "source-over"; x.globalAlpha = .05; put(2, 0, 0, 0);            // a faint sheen where it pools
-    x.globalCompositeOperation = "lighter"; x.globalAlpha = .45; put(1, 0, 0, 0);                // the render's own glints
-    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; put(2, cw, 0, 0);
-    x.globalCompositeOperation = "destination-out"; put(2, cw, -d * 1.25, -d * 1.4);
+    const HT = 2, GL = [1, nt > 3 ? 3 : 1];
+    for (let k = 0; k < 2; k++) {
+      const ox = k * cw * 2;
+      x.globalCompositeOperation = "source-over"; x.globalAlpha = .7; put(HT, ox, 0, 0);          // where the juice stands thick...
+      x.globalCompositeOperation = "destination-out"; x.globalAlpha = 1; put(HT, ox, d, d * 1.15); // ...less a copy nudged off the light
+      x.globalCompositeOperation = "source-over"; x.globalAlpha = .06; put(HT, ox, 0, 0);          // a faint sheen where it pools
+      x.globalCompositeOperation = "lighter"; x.globalAlpha = 1; put(GL[k], ox, 0, 0);             // the render's own highlights
+    }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; put(HT, cw, 0, 0);
+    x.globalCompositeOperation = "destination-out"; put(HT, cw, -d * 1.25, -d * 1.4);
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.globalCompositeOperation = "source-atop"; x.fillStyle = "rgb(30,12,4)"; x.fillRect(cw, 0, cw, ch);
     return { c, cw, ch, sc };
@@ -763,46 +784,57 @@ const FX = (() => {
     const s = wet.find(o => !o.fast && !(o.drip && o.drip.k < 1));
     if (s) { s.fast = true; s.t = Math.max(s.t, s.dur - .25); }
   }
-  // a splat of juice hits the wall where a fruit was cut, and a run or two creeps down from it
-  function stain(x, y, col, power = 1, fam = null) {
-    if (fam && juiceReady(fam)) {                          // the juice's own photograph: its last drops, laid thin
-      // (one at a time: a line cut eight fruit in a frame and its eight spatters wove a net over the wall)
-      const now = clock();
-      if (now - lastSpatter < .16) return;
-      lastSpatter = now;
-      const im = JUICE.img[fam], m = JUICE.meta, sc = iw(im) / m.size[0], [cw, ch] = m.cell.burst, f = 2;
-      const R = S * (.45 + Math.random() * .25) * Math.min(1.5, power);
-      gs.save(); gs.translate(x, y); gs.rotate(rnd(0, TAU)); gs.globalAlpha = .34;
-      gs.drawImage(im, f * cw * sc, 0, cw * sc, ch * sc, -R, -R * ch / cw, R * 2, R * 2 * ch / cw);
-      gs.restore();
-      return;
-    }
-    const ims = ready(STAIN.splat);
+  // which splats each splash leaves (pack_wall.py: a splat's kind is how it was thrown at the wall)
+  const SPLAT_OF = { fan: ["dir"], burst: ["round"], sheet: ["round", "spray"], pulp: ["heavy"], mist: ["spray"], blob: ["heavy", "round"] };
+  let lastSplat = "", layN = 0, layT = -1;
+  // a cut throws juice at the wall: it lands once the splash gets there (a moment later; at once with no splash)
+  function stain(x, y, col, power = 1, fam = null, kind = null, ang = 0, size = 0) {
+    if (!ready(STAIN.splat).length) return;
+    const r = dice("wall" + (fam || col), power);
+    pending.push({ x, y, col, power, kind, ang, r, size: size || S * FRUIT_SCALE, t: kind ? .07 + r() * .06 : 0 });
+  }
+  // the splat on the wall, and a run or two creeping down from it
+  function laySplat(p) {
+    const ims = ready(STAIN.splat), M = STAIN.meta.splat || {}, R = p.r, rr = (a, b) => a + R() * (b - a);
     if (!ims.length) return;
-    const im = pick(ims), w = im.naturalWidth / 3, h = im.naturalHeight;
-    const R = S * (.55 + Math.random() * .35) * power, k = R * 2 / Math.max(w, h), dw = w * k, dh = h * k, rot = rnd(0, TAU);
-    // lit from the top left like the rest of the room: a dark edge peeking out low and right, the juice, a paler core
-    const od = Math.max(1.2, R * .035), ox = od * (Math.cos(rot) + Math.sin(rot)), oy = od * (Math.cos(rot) - Math.sin(rot));
+    const want = SPLAT_OF[p.kind] || ["round", "heavy"];
+    let pool = ims.filter(im => want.includes((M[im.dataset.name] || {}).kind) && im.dataset.name !== lastSplat);
+    if (!pool.length) pool = ims.filter(im => im.dataset.name !== lastSplat);
+    if (!pool.length) pool = ims;
+    const im = pool[Math.floor(R() * pool.length)], mm = M[im.dataset.name] || {}, w = im.naturalWidth / NT(), h = im.naturalHeight;
+    lastSplat = im.dataset.name;
+    // many at once (a line through eight fruit): after the third, each smaller and fainter, so the line is not a smear
+    const now = clock();
+    if (now - layT > .15) layN = 0;
+    layT = now; layN++;
+    const crowd = layN <= 3 ? 1 : Math.max(.5, 1 - .12 * (layN - 3));
+    const k = .6 * p.size / (mm.fpx || w * .4) * rr(.88, 1.1) * Math.min(1.3, Math.max(.75, p.power)) * (crowd < 1 ? .85 : 1);
+    const dw = w * k, dh = h * k, rot = mm.kind === "dir" ? p.ang + rr(-.12, .12) : rr(-.3, .3);
+    // the splat's centre, from where the juice struck (its anchor in the tile)
+    const o = mm.o || [.5, .5], ax = (.5 - o[0]) * dw, ay = (.5 - o[1]) * dh, cr = Math.cos(rot), sr = Math.sin(rot);
+    const x = p.x + ax * cr - ay * sr, y = p.y + ax * sr + ay * cr, col = p.col;
+    // lit from the top left like the rest of the room: a dark edge peeking out low and right, then the juice
+    const od = Math.max(1.2, dw * .012), ox = od * (Math.cos(rot) + Math.sin(rot)), oy = od * (Math.cos(rot) - Math.sin(rot));
     gs.save(); gs.translate(x, y); gs.rotate(rot);
     // (pale juices - coconut milk, the frost grape - lie thinner: a wall of white blots was louder than the fruit)
     const c3 = rgbOf(col), pale = Math.max(0, Math.min(1, ((c3[0] * .3 + c3[1] * .59 + c3[2] * .11) / 255 - .62) / .3)) * (1 - (Math.max(...c3) - Math.min(...c3)) / 255);
-    gs.globalAlpha = .42 * (1 - .4 * pale); gs.drawImage(ink(im, "#190702", true), -dw / 2 + ox, -dh / 2 + oy, dw, dh);
-    gs.globalAlpha = .88 - .46 * pale; gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
-    if (pale < .6) { gs.globalAlpha = .34; gs.drawImage(ink(im, paler(col), true), -dw * .31 - ox * .6, -dh * .31 - oy * .6, dw * .62, dh * .62); }
+    gs.globalAlpha = .22 * (1 - .4 * pale) * crowd; gs.drawImage(ink(im, "#190702", true), -dw / 2 + ox, -dh / 2 + oy, dw, dh);
+    gs.globalAlpha = (.64 - .3 * pale) * crowd; gs.drawImage(ink(im, col), -dw / 2, -dh / 2, dw, dh);
     gs.restore();
-    if (!REDUCED) { trimWet(); wet.push({ L: wetLight(im, dw, dh, rot), x, y, t: 0, dur: rnd(2.8, 4) }); }
+    if (!REDUCED) { trimWet(); wet.push({ L: wetLight(im, dw, dh, rot), x, y, t: 0, dur: rr(3.4, 4.8), ph: rr(0, TAU), a: crowd }); }
     const drips = ready(STAIN.drip);
-    for (let j = 0, n = 1 + Math.floor(Math.random() * 2.6); j < n && drips.length; j++) {
-      const di = pick(drips), wc = R * (.2 + Math.random() * .18) * (power > 1 ? 1.25 : 1);
-      startDrip(x + (Math.random() - .5) * R * .9, y + R * (.05 + Math.random() * .25), col, wc, di);
+    if (crowd < .8 || !drips.length) return;                 // (a crowd's later splats run no drips)
+    for (let j = 0, n = Math.floor(rr(.4, 2.3)); j < n; j++) {
+      const di = drips[Math.floor(R() * drips.length)], wc = p.size * rr(.1, .16) * (p.power > 1 ? 1.15 : 1);
+      startDrip(x + rr(-.3, .3) * dw * .8, y + dh * rr(.05, .22), col, wc, di, R);
     }
   }
-  function startDrip(x, y, col, wc, im) {
-    const w = im.naturalWidth / 3, h = im.naturalHeight, dh = wc * h / w * rnd(.8, 1.4);
-    const d = { im, x, y, w: wc, h: dh, col, k: 0, t: 0, dur: rnd(.9, 2.2), painted: Math.round(y * DPR), name: im.dataset.name };
+  function startDrip(x, y, col, wc, im, R = Math.random) {
+    const rr = (a, b) => a + R() * (b - a), w = im.naturalWidth / NT(), h = im.naturalHeight, dh = wc * h / w * rr(.8, 1.25);
+    const d = { im, x, y, w: wc, h: dh, col, k: 0, t: 0, dur: rr(1.1, 2.6), painted: Math.round(y * DPR), name: im.dataset.name };
     if (REDUCED) { d.k = 1; paintDrip(d); return; }
     trimWet();
-    wet.push({ drip: d, L: wetLight(im, wc, dh, 0), x, y: y + dh / 2, t: 0, dur: d.dur + rnd(1.6, 2.6) });
+    wet.push({ drip: d, L: wetLight(im, wc, dh, 0), x, y: y + dh / 2, t: 0, dur: d.dur + rr(1.8, 2.8), ph: rr(0, TAU), a: 1 });
   }
   // paint the rows a drip has newly run down (whole device rows, so the bands meet without a seam)
   function paintDrip(d) {
@@ -811,7 +843,7 @@ const FX = (() => {
     const src = ink(d.im, d.col), sh = src.height;
     const s0 = Math.max(0, Math.min(sh, (d.painted - Y0) / Hd * sh)), s1 = Math.max(0, Math.min(sh, (r1 - Y0) / Hd * sh));
     if (s1 - s0 > .01) {
-      gs.save(); gs.setTransform(1, 0, 0, 1, 0, 0); gs.globalAlpha = .9;
+      gs.save(); gs.setTransform(1, 0, 0, 1, 0, 0); gs.globalAlpha = .7;
       gs.drawImage(src, 0, s0, src.width, s1 - s0, (d.x - d.w / 2) * DPR, d.painted, d.w * DPR, r1 - d.painted);
       gs.restore();
     }
@@ -826,66 +858,94 @@ const FX = (() => {
     gs.restore();
     if (!REDUCED && wet.length < WET_MAX * 3) wet.push({ dot: true, x: p.x, y: p.y, r: r * (1 + (el - 1) * .4), t: 0, dur: rnd(1.2, 2.2) });
   }
+  // Where the room's light sits in the wet: between the left- and right-lit renders, as the camera moves (a push-in
+  // leaning right slides the highlights one way, left the other) and drifting slowly on its own.
+  function glintAt(s, now) {
+    let m = .5 + .28 * Math.sin(now * .55 + (s.ph || 0));
+    if (typeof cam !== "undefined" && cam.ze !== 1) m += (cam.x - W / 2) / (W * .07) + (cam.ze - 1) * .6;
+    return m < 0 ? 0 : m > 1 ? 1 : m;
+  }
   // the wet light, under the fruit: each stain's sheen and rims, fading as it dries; a bead leading each running drip
   function drawWet(ctx) {
     if (!wet.length) return;
     ctx.save();
+    const now = clock();
     for (const s of wet) {
-      const u = s.t < .35 ? 1 : Math.max(0, 1 - (s.t - .35) / Math.max(.1, s.dur - .35)), e = u * u * (3 - 2 * u);
+      const u = s.t < .35 ? 1 : Math.max(0, 1 - (s.t - .35) / Math.max(.1, s.dur - .35)), e = u * u * (3 - 2 * u) * (s.a || 1);
       if (e <= .01 && !(s.drip && s.drip.k < 1)) continue;
       if (s.dot) { const r = s.r * 1.6; ctx.globalAlpha = e; ctx.drawImage(wetDot(), s.x - r, s.y - r, r * 2, r * 2); continue; }
-      const L = s.L, cw = L.cw / L.sc, chh = L.ch / L.sc;
+      const L = s.L, cw = L.cw / L.sc, chh = L.ch / L.sc, m = glintAt(s, now);
       if (s.drip) {
         const d = s.drip, top = d.y - 4, rows = Math.max(1, Math.min(L.ch, Math.round((4 + d.h * d.k) * L.sc))), hh = rows / L.sc;
         ctx.globalAlpha = .5 * e; ctx.drawImage(L.c, L.cw, 0, L.cw, rows, d.x - cw / 2, top, cw, hh);
-        ctx.globalAlpha = .95 * e; ctx.drawImage(L.c, 0, 0, L.cw, rows, d.x - cw / 2, top, cw, hh);
+        if (m < .98) { ctx.globalAlpha = .95 * e * (1 - m); ctx.drawImage(L.c, 0, 0, L.cw, rows, d.x - cw / 2, top, cw, hh); }
+        if (m > .02) { ctx.globalAlpha = .95 * e * m; ctx.drawImage(L.c, L.cw * 2, 0, L.cw, rows, d.x - cw / 2, top, cw, hh); }
         if (d.k < 1) {                                   // the bead at its head, following the strand
-          const m = STAIN.meta[d.name], row = Math.min(63, Math.floor(d.k * 64)), fx = m ? m.cx[row] : .5, fw = m ? Math.max(.12, m.w[row]) : .3;
+          const md = STAIN.meta.drip && STAIN.meta.drip[d.name], row = Math.min(63, Math.floor(d.k * 64)), fx = md ? md.cx[row] : .5, fw = md ? Math.max(.12, md.w[row]) : .3;
           const r = Math.max(1.4, fw * d.w * .62), bx = d.x - d.w / 2 + fx * d.w, by = d.y + d.h * d.k - r * .7;
           ctx.globalAlpha = Math.min(1, (1 - d.k) * 10) * .92;
           ctx.drawImage(droplet(shade(d.col, -.22)), bx - r, by - r, r * 2, r * 2.3);
         }
         continue;
       }
-      ctx.globalAlpha = .5 * e; ctx.drawImage(L.c, L.cw, 0, L.cw, L.ch, s.x - cw / 2, s.y - chh / 2, cw, chh);
-      ctx.globalAlpha = .95 * e; ctx.drawImage(L.c, 0, 0, L.cw, L.ch, s.x - cw / 2, s.y - chh / 2, cw, chh);
+      const X = s.x - cw / 2, Y = s.y - chh / 2;
+      ctx.globalAlpha = .5 * e; ctx.drawImage(L.c, L.cw, 0, L.cw, L.ch, X, Y, cw, chh);
+      if (m < .98) { ctx.globalAlpha = .95 * e * (1 - m); ctx.drawImage(L.c, 0, 0, L.cw, L.ch, X, Y, cw, chh); }
+      if (m > .02) { ctx.globalAlpha = .95 * e * m; ctx.drawImage(L.c, L.cw * 2, 0, L.cw, L.ch, X, Y, cw, chh); }
     }
     ctx.restore();
   }
 
-  /* ------------------------------------------------------------------ juice splashes (tools/gen_splash.py, pack_juice.py) */
-  // A cut fruit throws a splash of its own juice (owner, 2026-12-17: "the splashes don't look good ... don't blend well,
-  // overlap weird and don't look realistic"): a high-speed photograph of real juice (OpenRouter), played as a three-frame
-  // flipbook - the whole sheet, the sheet torn open into ligaments with its drops, the drops - while it grows out of the
-  // cut, sags and fades. The fan (two sheets flung out either side of the cut line) is turned to the stroke, with a
-  // smaller burst behind it for the body. Drops in flight are single drops cut from the same photographs. A capped list,
-  // one blend (plain source-over, oldest first), drawn behind the fruit: cut after cut no longer piles into a blot.
-  const JUICE = { meta: null, img: {}, chunks: null }, splashes = [];
-  let lastSpatter = -1;
+  /* ------------------------------------------------------------------ juice splashes (tools/blender/juice_splash.py, pack_juice.py) */
+  // A cut fruit throws a splash of its own juice - real liquid (owner, 2026-12-17: "render the splashes in blender as
+  // liquid splashes ... very dynamic and all types of different splashes ... explode and start from the fruit"). Each
+  // one is a Mantaflow FLIP simulation rendered with Cycles: a fruit's worth of juice bursting out of the cut, the first
+  // fifth of a second played over half a second or so (a high-speed camera), from the juice still sitting in the fruit
+  // (the halves are drawn over it) to drops falling away. Kinds:
+  //   burst  radial: blown out every way in jets that stretch into ligaments and drops
+  //   fan    along the cut line, both ways (rendered at 0, 45 and 90 degrees; drawn at the nearest, mirrored, turned the
+  //          last few degrees to the stroke - gravity stays down the picture)
+  //   sheet  flung out flat: it thins and tears into a web of ligaments and drops (beautiful in slow motion)
+  //   pulp   heavy, viscous gobs        mist   a fine fast spray        blob   one glob pulled apart, necking into drops
+  // pickSplash picks by the cut (power, slow motion, the juice, how many go at once) and never throws the same splash twice
+  // running. One neutral atlas serves every juice: grey + alpha, coloured as it is drawn (tintGroup) - a family's splashes
+  // are laid down in grey on a scratch canvas, then hard-lit with the juice colour there (grey .5 is the colour, below it
+  // darker, above it paler, the highlights stay white) and the result drawn behind the fruit in one go. Milk lies thicker,
+  // the frost juice thinner and clearer. A capped list; past the third in the same instant each splash is smaller and
+  // thinner, so a line through eight fruit is still eight splashes and not a blot.
+  const JUICE = { meta: null, img: {}, pages: [], chunks: null }, splashes = [], pending = [];
   const SPLASH_MAX = PHONE ? 6 : 12;
+  const DUR = { burst: .56, fan: .5, sheet: .68, pulp: .62, mist: .44, blob: .74 };
+  let lastSplash = "";
   const iw = im => im.naturalWidth || im.width || 0;
-  // prep (from core.js): a loaded <img> -> a promise of what to draw (a GPU texture where the browser has them). An
-  // atlas joins JUICE.img only once it is ready: until then that fruit throws the old beads.
+  const imgReady = im => !!im && (im.complete === undefined || im.complete) && iw(im) > 0;
+  // prep (from core.js): a loaded <img> -> a promise of what to draw (a GPU texture where the browser has them). The
+  // atlas pages join only once they are all ready (a splash's frames may sit on any page): until then the old beads.
   function loadJuice(prep = im => Promise.resolve(im)) {
     const json = url => fetch(url).then(r => { if (!r.ok) throw new Error(url + " " + r.status); return r.json(); });
-    const one = (key, url) => new Promise(res => {
+    const one = url => new Promise(res => {
       const im = new Image();
-      im.onload = () => prep(im).then(d => { JUICE.img[key] = d; }, () => { JUICE.img[key] = im; }).then(res);
-      loadImg(im, url, 2, res);
+      im.onload = () => prep(im).then(res, () => res(im));
+      loadImg(im, url, 2, () => res(null));
     });
     const sfx = PHONE ? "_s" : "";
-    const chunks = json("assets/fx/chunks.json").then(m => { JUICE.chunks = m; return one("_chunks", `assets/fx/chunks${sfx}.webp`); }).catch(() => {});
-    return json("assets/fx/juice.json").then(m => {
-      JUICE.meta = m;
-      return Promise.all(Object.keys(m.juice).map(fam => one(fam, `assets/fx/juice_${fam}${sfx}.webp`)));
-    }).catch(() => {}).then(() => chunks);
+    const chunks = json("assets/fx/chunks.json").then(m => { JUICE.chunks = m; return one(`assets/fx/chunks${sfx}.webp`); })
+      .then(d => { if (d) JUICE.img._chunks = d; }).catch(() => {});
+    return json(`assets/fx/juice_sim${sfx}.json`).then(m => Promise.all(m.pages.map(p => one("assets/fx/" + p))).then(pg => {
+      if (!pg.every(Boolean)) return;
+      JUICE.pages = pg; JUICE.meta = m;
+      JUICE.byKind = {};
+      for (const [name, s] of Object.entries(m.splash)) (JUICE.byKind[s.kind] = JUICE.byKind[s.kind] || []).push(name);
+      if (window.requestIdleCallback) requestIdleCallback(() => { for (const f of Object.keys(m.juice)) dropSheet(f); });
+    })).catch(() => {}).then(() => chunks);
   }
   // a photographed piece of this fruit's flesh (tools/gen_chunks.py): [row, index], or null (then the toon cube)
   function chunkOf(id) {
     const m = JUICE.chunks, row = m && m.rows && m.fruit && m.rows[m.fruit[id]];
     return row && row[1] && juiceReady("_chunks") ? [row[0], Math.floor(Math.random() * row[1])] : null;
   }
-  const juiceReady = fam => { const im = fam && JUICE.img[fam]; return !!im && (im.complete === undefined || im.complete) && iw(im) > 0; };
+  // is this juice's splash art in (or, "_chunks": the flesh pieces)
+  const juiceReady = fam => fam === "_chunks" ? imgReady(JUICE.img._chunks) : !!(fam && JUICE.meta && JUICE.meta.juice[fam]);
   // the juice a fruit throws; with no fruit, the juice whose colour is nearest
   function juiceOf(id, col) {
     const m = JUICE.meta;
@@ -900,58 +960,181 @@ const FX = (() => {
     }
     return best;
   }
-  // a splash where a fruit came apart; false when the art is not there (the caller then throws the old beads)
-  function splash(x, y, fam, dx, dy, power = 1, vx = 0, vy = 0) {
-    if (REDUCED || !juiceReady(fam)) return false;
+  // The splash's own dice, seeded from the replay's own course - the how-manyth cut this is, the juice, how hard -
+  // and not from where on screen (that shifts with the frame timing): a replay of a round throws the same splashes
+  // and leaves the same stains.
+  let splashN = 0;
+  function dice(fam, power) {
+    let h = Math.imul(0x9e3779b9 ^ ++splashN, 2654435761) ^ Math.round(power * 8);
+    for (let i = 0; i < fam.length; i++) h = Math.imul(h ^ fam.charCodeAt(i), 16777619);
+    let s = h >>> 0;
+    return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const FAN_AXES = [0, 45, 90];
+  // which splash: its kind by the cut, then one of that kind that was not the last one thrown; a fan is also turned
+  // to the stroke. Returns { name, rot, flip }.
+  function pickSplash(fam, ang, power, crowd, r) {
+    const m = JUICE.meta, look = m.juice[fam].look, slow = typeof timeScale === "number" && timeScale < .5;
+    const w = { burst: 2, fan: 3.2, sheet: 1.3, pulp: .9, mist: 1.1, blob: .8 };
+    if (power > 1.1) { w.burst += 1.4; w.sheet += 1; w.fan += .8; }
+    if (power >= 2) { w.burst += 2; w.pulp += 1.5; w.mist *= .3; }
+    if (slow) { w.sheet += 2; w.blob += 1.6; w.mist *= .6; }
+    if (look === "milk") { w.pulp += 1.6; w.blob += 1.4; w.mist *= .3; w.sheet *= .6; }
+    if (look === "ice") { w.mist += 1.6; w.sheet += 1; w.pulp *= .2; w.blob *= .5; }
+    if (crowd > 2) { w.mist += 1; w.fan += 1; w.sheet *= .4; w.blob *= .4; w.burst *= .6; }
+    let tot = 0;
+    for (const k in w) if (!JUICE.byKind[k]) w[k] = 0; else tot += w[k];
+    let u = r() * tot, kind = "fan";
+    for (const k in w) { if ((u -= w[k]) <= 0 && w[k] > 0) { kind = k; break; } }
+    const names = JUICE.byKind[kind] || JUICE.byKind.burst;
+    if (kind !== "fan") {
+      const pool = names.filter(n => n !== lastSplash), name = pool.length ? pool[Math.floor(r() * pool.length)] : names[0];
+      return { name, rot: (r() - .5) * .45, flip: r() < .5 };
+    }
+    // a fan: the stroke's line (mod pi, screen y down) against each render's axis, unmirrored (-axis) and mirrored (+axis)
+    const best = [];
+    for (const n of names) {
+      const ax = (m.splash[n].axis || 0) * Math.PI / 180;
+      for (const flip of ax % (Math.PI / 2) ? [false, true] : [r() < .5]) {
+        let d = ang - (flip ? ax : -ax);
+        d = ((d % Math.PI) + Math.PI * 1.5) % Math.PI - Math.PI / 2;
+        best.push({ name: n, rot: d, flip, e: Math.abs(d) + (n === lastSplash ? 1 : 0) + r() * .05 });
+      }
+    }
+    best.sort((a, b) => a.e - b.e);
+    return best[0];
+  }
+  // a splash where a fruit came apart; false when the art is not there (the caller then throws the old beads).
+  // opt.size: the fruit's drawn size. Returns the splash's kind otherwise (the wall stain matches it).
+  function splash(x, y, fam, dx, dy, power = 1, vx = 0, vy = 0, opt = {}) {
+    if (REDUCED || !juiceReady(fam) || !JUICE.pages.length) return false;
     while (splashes.length >= SPLASH_MAX) splashes.shift();
-    // a line that cuts eight fruit at once laid sixteen sheets of juice over each other into a net: past the third in
-    // the same instant, each one is thinner and smaller, and throws no burst under its fan
+    // past the third in the same instant, each one is smaller and thinner (a line through eight fruit)
     let n = 0;
-    for (const s of splashes) if (s.t < .08 && s.shape === "fan") n++;
+    for (const s of splashes) if (s.t < .08) n++;
     const crowd = n < 3 ? 1 : Math.max(.45, 1 - .14 * (n - 2));
-    const R = S * .95 * Math.min(1.6, power) * rnd(.9, 1.08) * (crowd < 1 ? .85 : 1), ang = Math.atan2(dy, dx) || rnd(0, TAU);
-    // the body first (it is drawn first, under the fan), then the fan, its sheets out of the cut faces
-    if (crowd === 1) splashes.push({ fam, shape: "burst", x, y, vx: vx * .2, vy: vy * .2, R: R * .58, rot: rnd(0, TAU), flip: 1, t: 0, dur: rnd(.38, .45), a: .9 });
-    splashes.push({ fam, shape: "fan", x, y, vx: vx * .25, vy: vy * .25, R, rot: ang + Math.PI / 2, flip: Math.random() < .5 ? -1 : 1, t: 0, dur: rnd(.5, .6), a: crowd });
-    return true;
+    const r = dice(fam, power), ang = Math.atan2(dy, dx) || r() * Math.PI;
+    const pk = pickSplash(fam, ang, power, n, r), sp = JUICE.meta.splash[pk.name];
+    lastSplash = pk.name;
+    const D = (opt.size || S * FRUIT_SCALE) * (power > 1 ? 1 + (power - 1) * .22 : 1) * (.94 + r() * .14) * (crowd < 1 ? .85 : 1);
+    splashes.push({ fam, sp, x, y, vx: vx * .2, vy: vy * .2, rot: pk.rot, flip: pk.flip, k: D / JUICE.meta.fd, t: 0,
+                    dur: DUR[sp.kind] * (.92 + r() * .16) * (power >= 2 ? 1.2 : 1), a: crowd });
+    return sp.kind;
   }
   function stepSplash(dt) {
     let j = 0;
     for (const s of splashes) { s.t += dt; s.x += s.vx * dt; s.y += s.vy * dt; if (s.t < s.dur) splashes[j++] = s; }
     splashes.length = j;
+    if (pending.length) {                                    // the stains that land once the splash reaches the wall
+      let i = 0;
+      for (const p of pending) { p.t -= dt; if (p.t <= 0) laySplat(p); else pending[i++] = p; }
+      pending.length = i;
+    }
+  }
+  // scratch canvases for the tint: as big as the biggest splash group drawn so far (grown in steps, never shrunk)
+  const scr = { g: null, gx: null, t: null, tx: null, w: 0, h: 0 };
+  function scratchFor(bw, bh) {
+    if (bw > scr.w || bh > scr.h) {
+      const w = Math.max(scr.w, Math.ceil(bw / 64) * 64), h = Math.max(scr.h, Math.ceil(bh / 64) * 64);
+      if (!scr.g) { [scr.g, scr.gx] = canvas(w, h); [scr.t, scr.tx] = canvas(w, h); }
+      else { scr.g.width = scr.t.width = w; scr.g.height = scr.t.height = h; }
+      scr.w = w; scr.h = h;
+    }
+    return scr;
+  }
+  const LOOK_A = { juice: 1, milk: 1, ice: .72 };
+  // (reused every frame, no garbage: the frames to draw - 8 numbers each - and the juices on screen)
+  const DR = [], fams = [];
+  let nd = 0, bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+  function queue(f, al, ma, mb, mc, md, me, mf) {
+    const L = -f[5], T = -f[6], R = L + f[3], Bt = T + f[4];
+    for (let q = 0; q < 4; q++) {                            // the frame's corners on screen: the bounding box
+      const px = q & 1 ? R : L, py = q & 2 ? Bt : T, X = ma * px + mc * py + me, Y = mb * px + md * py + mf;
+      if (X < bx0) bx0 = X; if (X > bx1) bx1 = X; if (Y < by0) by0 = Y; if (Y > by1) by1 = Y;
+    }
+    const o = nd++ * 8;
+    DR[o] = f; DR[o + 1] = al; DR[o + 2] = ma; DR[o + 3] = mb; DR[o + 4] = mc; DR[o + 5] = md; DR[o + 6] = me; DR[o + 7] = mf;
   }
   function drawSplash(ctx) {
-    if (!splashes.length) return;
-    const m = JUICE.meta, B = ctx.getTransform();
+    if (!splashes.length || !JUICE.meta) return;
+    const B = ctx.getTransform(), cv = ctx.canvas, pages = JUICE.pages, m = JUICE.meta;
+    fams.length = 0;
+    for (const s of splashes) if (!fams.includes(s.fam)) fams.push(s.fam);
     ctx.save();
-    for (const s of splashes) {
-      const im = JUICE.img[s.fam], sc = iw(im) / m.size[0], k = s.t / s.dur, [cw, ch] = m.cell[s.shape];
-      const row = s.shape === "burst" ? 0 : m.cell.burst[1];
-      // out of the cut in a tenth of a second, then still spreading as its drops fly; gravity takes it down
-      const u = Math.min(1, s.t / .09), grow = (.28 + .72 * (1 - (1 - u) ** 3)) * (1 + .35 * k);
-      const w = s.R * 2 * grow, h = w * ch / cw, fall = .5 * G * .3 * s.t * s.t;
-      // the frames: whole, then torn (from 12% to 40%), then just drops (to 68%); fading from 42%
-      const fp = Math.max(0, Math.min(2, (k - .12) / .28)), f0 = Math.floor(fp), fr = fp - f0;
-      const a = s.a * (k < .42 ? 1 : Math.max(0, 1 - ((k - .42) / .58) ** 1.2));
-      if (a <= .01) continue;
-      place(ctx, B, s.x, s.y + fall, s.rot);
-      if (s.flip < 0) ctx.scale(-1, 1);
-      if (f0 < 2) { ctx.globalAlpha = a * (1 - fr); ctx.drawImage(im, f0 * cw * sc, row * sc, cw * sc, ch * sc, -w / 2, -h / 2, w, h); }
-      ctx.globalAlpha = a; ctx.drawImage(im, Math.min(2, f0 + 1) * cw * sc, row * sc, cw * sc, ch * sc, -w / 2, -h / 2, w, h);
-      ctx.setTransform(B);
+    for (const fam of fams) {
+      nd = 0; bx0 = by0 = 1e9; bx1 = by1 = -1e9;
+      for (const s of splashes) {
+        if (s.fam !== fam) continue;
+        const u = Math.min(1, s.t / s.dur), T = s.sp.t, F = s.sp.f, n = T.length;
+        // the sim's own time, eased out: the burst is fast out of the cut, then the drops hang and fall
+        const tau = T[n - 1] * (1 - Math.pow(1 - u, 1.5));
+        let i = 0;
+        while (i < n - 2 && T[i + 1] <= tau) i++;
+        const fr = Math.max(0, Math.min(1, (tau - T[i]) / Math.max(1e-6, T[i + 1] - T[i])));
+        const fade = u < .7 ? 1 : 1 - ((u - .7) / .3) ** 1.3, a = s.a * fade;
+        if (a <= .01) continue;
+        const c = Math.cos(s.rot), sn = Math.sin(s.rot), fx = s.flip ? -1 : 1;
+        const me = B.a * s.x + B.c * s.y + B.e, mf = B.b * s.x + B.d * s.y + B.f;
+        // two frames, crossfaded (each a little over half way, so the liquid neither dims nor doubles much);
+        // M = B * translate(x, y) * rotate(rot) * scale(fx * k, k)
+        for (let h = 0; h < 2; h++) {
+          const al = (h ? fr * (2 - fr) : 1 - fr * fr) * a;
+          if (al < .02) continue;
+          const f = F[i + h], k = s.k / f[7];
+          queue(f, al, (B.a * c + B.c * sn) * fx * k, (B.b * c + B.d * sn) * fx * k, (B.c * c - B.a * sn) * k, (B.d * c - B.b * sn) * k, me, mf);
+        }
+      }
+      if (!nd) continue;
+      const x0 = Math.max(0, Math.floor(bx0) - 1), y0 = Math.max(0, Math.floor(by0) - 1);
+      const bw = Math.min(cv.width, Math.ceil(bx1) + 1) - x0, bh = Math.min(cv.height, Math.ceil(by1) + 1) - y0;
+      if (bw <= 0 || bh <= 0) continue;
+      const sc = scratchFor(bw, bh), g = sc.gx, t = sc.tx;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, bw, bh);
+      for (let q = 0; q < nd; q++) {                         // the grey splashes, laid down
+        const o = q * 8, f = DR[o];
+        g.setTransform(DR[o + 2], DR[o + 3], DR[o + 4], DR[o + 5], DR[o + 6] - x0, DR[o + 7] - y0); g.globalAlpha = DR[o + 1];
+        g.drawImage(pages[f[0]], f[1], f[2], f[3], f[4], -f[5], -f[6], f[3], f[4]);
+      }
+      for (let q = 0; q < nd * 8; q++) DR[q] = 0;           // (not holding the frames)
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+      // hard-lit with the juice colour: the colour under the grey, the grey hard-lit onto it, cut back to its shape
+      const j = m.juice[fam];
+      t.setTransform(1, 0, 0, 1, 0, 0); t.globalAlpha = 1;
+      t.globalCompositeOperation = "source-over"; t.fillStyle = j.tint; t.fillRect(0, 0, bw, bh);
+      // (milk scatters the light through: its shading is half as deep, so it reads creamy, not grey)
+      t.globalCompositeOperation = "hard-light"; t.globalAlpha = j.look === "milk" ? .55 : 1; t.drawImage(sc.g, 0, 0, bw, bh, 0, 0, bw, bh);
+      t.globalCompositeOperation = "destination-in"; t.globalAlpha = 1; t.drawImage(sc.g, 0, 0, bw, bh, 0, 0, bw, bh);
+      t.globalCompositeOperation = "source-over";
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = LOOK_A[j.look] || 1;
+      ctx.drawImage(sc.t, 0, 0, bw, bh, x0, y0, bw, bh);
+      if (j.look === "milk") ctx.drawImage(sc.t, 0, 0, bw, bh, x0, y0, bw, bh);   // (milk lies thick: twice over)
     }
     ctx.restore();
   }
-  // a drop in flight from the juice's photograph: one of its own drops, stretched along its flight as it moves fast
+  // the single drops (rendered with the splashes), in one juice: a small sheet tinted once per juice
+  function dropSheet(fam) {
+    const m = JUICE.meta, D = m && m.drops;
+    if (!D || !D.length || !m.juice[fam]) return null;
+    return once("drops:" + fam, () => {
+      const cw = D[0][3], ch = D[0][4], [g, gx] = canvas(cw * D.length, ch), [c, x] = canvas(cw * D.length, ch);
+      D.forEach((d, i) => gx.drawImage(JUICE.pages[d[0]], d[1], d[2], d[3], d[4], i * cw, 0, cw, ch));
+      x.fillStyle = m.juice[fam].tint; x.fillRect(0, 0, c.width, ch);
+      x.globalCompositeOperation = "hard-light"; x.drawImage(g, 0, 0);
+      x.globalCompositeOperation = "destination-in"; x.drawImage(g, 0, 0);
+      return c;
+    });
+  }
+  // a drop in flight: one of the rendered drops in its juice, turned to its flight and drawn out as it moves fast
   function photoDrop(ctx, B, d, a) {
-    const m = JUICE.meta, im = JUICE.img[d.fam], sc = iw(im) / m.size[0], ds = m.drop * sc;
-    if (d.di == null) d.di = Math.floor(Math.random() * m.juice[d.fam].drops);
-    const sp = Math.hypot(d.vx, d.vy), st = 1 + Math.min(1.8, sp / 520), r = d.r * 1.35;
-    ctx.globalAlpha = a;
+    const sh = dropSheet(d.fam), D = JUICE.meta.drops, cw = D[0][3], ch = D[0][4];
+    if (d.di == null) d.di = Math.floor(Math.random() * D.length);
+    const sp = Math.hypot(d.vx, d.vy), st = 1 + Math.min(1.8, sp / 520), r = d.r * 1.5;
+    ctx.globalAlpha = a * (JUICE.meta.juice[d.fam].look === "ice" ? .8 : 1);
     place(ctx, B, d.x, d.y, Math.atan2(d.vy, d.vx));
-    ctx.drawImage(im, d.di * ds, (m.cell.burst[1] + m.cell.fan[1]) * sc, ds, ds, -r * st, -r, r * 2 * st, r * 2);
+    ctx.drawImage(sh, d.di * cw, 0, cw, ch, -r * st, -r, r * 2 * st, r * 2);
     ctx.setTransform(B);
   }
+  const dropReady = fam => juiceReady(fam) && !!(JUICE.meta.drops && JUICE.meta.drops.length);
 
   /* ------------------------------------------------------------------ juice in flight (game/world.js's world.drops, mists) */
   function drawDrops(ctx, drops) {
@@ -967,7 +1150,7 @@ const FX = (() => {
         ctx.beginPath(); ctx.moveTo(d.x - d.vx * st, d.y - d.vy * st); ctx.lineTo(d.x, d.y); ctx.stroke();
         continue;
       }
-      if (d.fam && juiceReady(d.fam)) { photoDrop(ctx, B, d, a * (d.spray ? .75 : 1)); continue; }
+      if (d.fam && dropReady(d.fam)) { photoDrop(ctx, B, d, a * (d.spray ? .75 : 1)); continue; }
       const st = Math.min(2.6, sp / 380), r = d.r * (d.spray ? .9 : 1.1);
       ctx.globalAlpha = a * (d.spray ? .6 : .95);
       if (st > .25) { const L = r * (1 + st * 2.2); place(ctx, B, d.x, d.y, Math.atan2(d.vy, d.vx)); ctx.drawImage(tail(d.col), -L, -r * .8, L, r * 1.6); ctx.setTransform(B); }

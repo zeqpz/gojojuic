@@ -1,0 +1,13 @@
+{
+ "scale": 0.49019607843137253,
+ "glow": 0.03,
+ "source": "cand_1",
+ "turn_deg": 1.0,
+ "model": "openai/gpt-image-2.6-flare",
+ "sat": 1.1,
+ "val": 0.55,
+ "hue": 0.52,
+ "coat": 0.24,
+ "coat_rough": 0.03,
+ "dome": 0.06
+}
